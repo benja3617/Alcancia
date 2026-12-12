@@ -15,7 +15,7 @@ from flask import Blueprint, g, jsonify, request
 
 from backend.categorias import icono_de, ids_de_categorias
 from backend.db import transaccion
-from backend.excepciones import OperacionInvalida
+from backend.excepciones import OperacionInvalida, Prohibido
 from backend.fechas import hoy, sumar_periodos
 from backend.modelos import CLASES_POR_TIPO, MONTO_INICIAL, Correccion, movimiento_desde_fila, objetivo_desde_fila
 from backend.permisos import cargar_espacio, cargar_objetivo
@@ -237,6 +237,45 @@ def editar_objetivo(objetivo_id: int):
         objetivo = cargar_objetivo(conexion, g.usuario_id, objetivo_id)
 
     return jsonify(objetivo.to_dict()), 200
+
+
+@bp.delete("/api/objetivos/<int:objetivo_id>")
+@requiere_login
+def borrar_objetivo(objetivo_id: int):
+    """Borra un propósito PARA SIEMPRE, con sus movimientos y su presupuesto.
+
+    Es la única excepción a "los movimientos nunca se borran": la persona decidió
+    que ese propósito ya no existe. (Archivar es la alternativa que se puede deshacer.)
+    En un espacio compartido solo puede borrarlo el dueño o quien lo creó.
+    """
+    with transaccion(inmediata=True) as conexion:
+        objetivo = cargar_objetivo(conexion, g.usuario_id, objetivo_id)  # 404 si no es tuyo
+        espacio = cargar_espacio(conexion, g.usuario_id, objetivo.espacio_id)
+        creador = conexion.execute(
+            "SELECT creado_por FROM objetivos WHERE id = ?", (objetivo_id,)
+        ).fetchone()["creado_por"]
+        if espacio["rol"] != "dueno" and creador != g.usuario_id:
+            raise Prohibido("Solo el dueño del espacio o quien creó el propósito puede borrarlo")
+
+        # De "abajo hacia arriba": primero lo que apunta al objetivo, después el objetivo
+        # (las claves foráneas no dejarían borrar un objetivo que todavía tiene hijos)
+        conexion.execute(
+            "DELETE FROM gastos WHERE item_id IN "
+            "(SELECT id FROM presupuesto_items WHERE objetivo_id = ?)", (objetivo_id,))
+        conexion.execute("DELETE FROM presupuesto_items WHERE objetivo_id = ?", (objetivo_id,))
+        conexion.execute("DELETE FROM movimientos WHERE objetivo_id = ?", (objetivo_id,))
+        conexion.execute("DELETE FROM objetivos WHERE id = ?", (objetivo_id,))
+
+        # Las prioridades de los activos quedan seguidas otra vez: 1, 2, 3... sin huecos
+        restantes = conexion.execute(
+            "SELECT id FROM objetivos WHERE espacio_id = ? AND estado = 'activo' ORDER BY prioridad, id",
+            (objetivo.espacio_id,),
+        ).fetchall()
+        conexion.executemany("UPDATE objetivos SET prioridad = ? WHERE id = ?",
+                             [(i, fila["id"]) for i, fila in enumerate(restantes, start=1)])
+
+    return jsonify({"borrado": {"id": objetivo_id, "nombre": objetivo.nombre,
+                                "saldo": objetivo.saldo}}), 200
 
 
 @bp.put("/api/espacios/<int:espacio_id>/prioridades")

@@ -92,6 +92,7 @@ mi_proyecto/
 | POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
+| DELETE | `/api/objetivos/<id>` | borra un propósito **para siempre**, con sus movimientos y presupuesto (dueño del espacio o quien lo creó) |
 | POST | `/api/espacios/<id>/plan/registrar` | botón "Ahorrado": `completo`, `prioridad` (con `monto`) o `manual` (con `montos`) |
 | GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
 | PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
@@ -204,8 +205,10 @@ primer movimiento (tipo `aporte`).
 | creado_en | fecha-hora | cuándo se registró (auditoría) |
 
 **Reglas**
-- Los movimientos **nunca se editan ni se borran**. Un error se arregla con una
-  `correccion`.
+- Los movimientos **nunca se editan ni se borran** uno por uno. Un error se arregla
+  con una `correccion`. La única excepción es **borrar el propósito completo**: ahí
+  se va todo su historial (la app pide confirmación y sugiere archivar, que se puede
+  deshacer). Después, las prioridades de los activos se renumeran sin huecos.
 - `saldo = Σ aportes − Σ retiros + Σ correcciones`.
 - Un retiro o corrección no puede dejar el saldo en negativo.
 

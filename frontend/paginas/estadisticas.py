@@ -5,7 +5,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from frontend import api
-from frontend.comun import MESES, SERIES, TIPO_MOVIMIENTO, colores_por_id, dinero, espacio_actual, estilo, grafico
+from frontend.comun import (GRIS, MESES, SERIES, TINTA, TIPO_MOVIMIENTO, colores_por_id, dinero,
+                            espacio_actual, estilo, grafico)
 
 espacio = espacio_actual()
 st.title("📊 Estadísticas")
@@ -78,23 +79,48 @@ with izq:
     ))
     grafico(estilo(fig, alto=300, leyenda=False))
 
-# ---------------- Por propósito ----------------
+# ---------------- Torta: a qué se fue el dinero ----------------
 with der:
-    st.subheader("Saldo por propósito")
-    ids = {o["nombre"]: o["id"] for o in objetivos}
-    colores = colores_por_id(list(ids.values()))
-    por_objetivo = df.groupby("objetivo")["efecto"].sum().sort_values()
-    fig = go.Figure(go.Bar(
-        x=por_objetivo.values, y=por_objetivo.index, orientation="h", marker_cornerradius=4,
-        marker_color=[colores.get(ids.get(n), SERIES[0]) for n in por_objetivo.index],
-        text=[dinero(int(v)) for v in por_objetivo.values], textposition="outside", cliponaxis=False,
-        hovertemplate="%{y}: $%{x:,.0f}<extra></extra>",
-    ))
-    estilo(fig, alto=300, leyenda=False)
-    fig.update_layout(margin=dict(r=90))  # espacio para el monto a la derecha de cada barra
-    fig.update_xaxes(showticklabels=False, showgrid=False)
-    fig.update_yaxes(tickprefix="", gridcolor="rgba(0,0,0,0)")
-    grafico(fig)
+    st.subheader("¿A qué se fue tu dinero?")
+    vista = st.segmented_control("Ver por", ["propósito", "categoría"], default="propósito", required=True,
+                                 label_visibility="collapsed")
+    if vista == "propósito":
+        montos = df.groupby("objetivo")["efecto"].sum()
+        ids = {o["nombre"]: o["id"] for o in objetivos}
+        paleta = colores_por_id(list(ids.values()))
+        color_de = {nombre: paleta.get(ids.get(nombre), GRIS) for nombre in montos.index}
+    else:
+        categorias = {c["id"]: c for c in api.get("/api/categorias")}
+        montos = df.groupby("categoria")["efecto"].sum()
+        # El color sigue a la categoría (su posición en la lista fija), no a su tamaño
+        orden = list(categorias)
+        color_de = {c: SERIES[orden.index(c)] if orden.index(c) < len(SERIES) else GRIS for c in montos.index}
+        montos.index = [f"{categorias[c]['icono']} {categorias[c]['nombre']}" for c in montos.index]
+        color_de = {f"{categorias[c]['icono']} {categorias[c]['nombre']}": v for c, v in color_de.items()}
+
+    montos = montos[montos > 0].sort_values(ascending=False)
+    if montos.empty:
+        st.info("Todavía no hay dinero en ningún propósito.")
+    else:
+        # Más de 6 tajadas ya no se distinguen: las más chicas se juntan en "Otros"
+        if len(montos) > 6:
+            otros = montos.iloc[5:].sum()
+            montos = pd.concat([montos.iloc[:5], pd.Series({"Otros": otros})])
+            color_de["Otros"] = GRIS
+        total = int(montos.sum())
+        fig = go.Figure(go.Pie(
+            labels=montos.index, values=montos.values, hole=0.58, sort=False, direction="clockwise",
+            marker=dict(colors=[color_de[n] for n in montos.index], line=dict(color="#ffffff", width=2)),
+            textinfo="percent", textfont=dict(color="#ffffff", size=13), insidetextorientation="horizontal",
+            hovertemplate="%{label}<br>$%{value:,.0f} · %{percent}<extra></extra>",
+        ))
+        fig.add_annotation(text=f"<b>{dinero(total)}</b><br><span style='font-size:11px'>en total</span>",
+                           showarrow=False, font=dict(size=14, color=TINTA))
+        estilo(fig, alto=400)
+        # Leyenda abajo: en una columna angosta, a la derecha le quitaría espacio al círculo
+        fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.02, x=0.5, xanchor="center"),
+                          margin=dict(l=8, r=8, t=8, b=8))
+        grafico(fig)
 
 # ---------------- Por persona (solo compartidos) ----------------
 if espacio["tipo"] == "compartido":

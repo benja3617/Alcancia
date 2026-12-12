@@ -166,6 +166,35 @@ def editar(objetivo: dict):
     if c2.button("🗄️ Archivar", width="stretch", help="Lo saca del plan sin borrar su historial."):
         cambiar_estado(objetivo, "archivado", "Propósito archivado")
 
+    with st.expander("🗑️ Borrar propósito"):
+        confirmar_borrado(objetivo)
+
+
+def confirmar_borrado(objetivo: dict) -> None:
+    """Pide confirmación antes de borrar. (Streamlit no permite abrir un diálogo dentro
+    de otro, por eso esto se dibuja dentro del diálogo que ya está abierto.)"""
+    st.warning("Se borra **para siempre**, con todo su historial de aportes y su presupuesto. "
+               "Si solo quieres sacarlo del plan, mejor **archívalo**: eso se puede deshacer.", icon="⚠️")
+    if objetivo["saldo"] > 0:
+        st.error(f"Este propósito tiene **{dinero(objetivo['saldo'])}** juntados. Ese dinero sigue siendo "
+                 "tuyo, pero dejará de aparecer en la app.", icon="💰")
+    seguro = st.checkbox(f"Sí, quiero borrar «{objetivo['nombre']}»", key=f"seguro{objetivo['id']}")
+    if st.button("Borrar definitivamente", type="primary", disabled=not seguro, width="stretch",
+                 key=f"borrar{objetivo['id']}"):
+        try:
+            api.delete(f"/api/objetivos/{objetivo['id']}")
+        except api.ErrorAPI as e:
+            st.error(e.mensaje)
+        else:
+            avisar(f"«{objetivo['nombre']}» fue borrado")
+            st.rerun()
+
+
+@st.dialog("Borrar propósito")
+def borrar(objetivo: dict):
+    st.markdown(f"{objetivo['icono'] or '🎯'} **{objetivo['nombre']}**")
+    confirmar_borrado(objetivo)
+
 
 def cambiar_estado(objetivo: dict, estado: str, mensaje: str) -> None:
     try:
@@ -262,15 +291,17 @@ for posicion, o in enumerate(activos):
             a, b = st.columns(2)
             if a.button("📜", key=f"his{o['id']}", width="stretch", help="Ver historial"):
                 historial(o)
-            if b.button("✏️", key=f"edi{o['id']}", width="stretch", help="Editar, completar o archivar"):
+            if b.button("✏️", key=f"edi{o['id']}", width="stretch", help="Editar, completar, archivar o borrar"):
                 editar(o)
 
 if otros:
     with st.expander(f"Completados y archivados ({len(otros)})"):
         for o in otros:
-            c1, c2, c3 = st.columns([4, 2, 1.2], vertical_alignment="center")
+            c1, c2, c3, c4 = st.columns([4, 2, 1.2, 0.5], vertical_alignment="center")
             estado = "✅ Completado" if o["estado"] == "completado" else "🗄️ Archivado"
             c1.markdown(f"{o['icono'] or '🎯'} **{o['nombre']}** · {estado}")
             c2.caption(f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])}")
             if c3.button("Reactivar", key=f"rea{o['id']}", width="stretch"):
                 cambiar_estado(o, "activo", f"«{o['nombre']}» vuelve a estar activo (al final de la fila)")
+            if c4.button("🗑️", key=f"bor{o['id']}", type="tertiary", help="Borrar para siempre"):
+                borrar(o)

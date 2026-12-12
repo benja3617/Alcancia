@@ -184,6 +184,54 @@ def presupuestos():
     comprobar("al borrar el gasto baja lo gastado", p["total_gastado"], 185000)
     p = datos(cliente.delete(f"/api/presupuesto/{alojamiento}", headers=h("Ana")), 200, "borrar ítem vacío")
     comprobar("un ítem sin gastos sí se borra", [i["categoria"] for i in p["items"]], ["Transporte"])
+    estado["viaje"] = viaje
+
+
+def contar(tabla: str, condicion: str, valor) -> int:
+    with db.transaccion() as c:
+        return c.execute(f"SELECT COUNT(*) FROM {tabla} WHERE {condicion}", (valor,)).fetchone()[0]
+
+
+@seccion
+def borrar_objetivos():
+    """Borrar un propósito: todo su historial y presupuesto, y permisos"""
+    viaje = estado["viaje"]
+    esp = estado["personal_ana"]
+    # Otro propósito, para ver que las prioridades se reordenan sin huecos
+    otro = datos(cliente.post(f"/api/espacios/{esp}/objetivos", headers=h("Ana"), json={
+        "tipo": "ahorro", "nombre": "Bicicleta", "monto_meta": 200000}), 201, "crear bicicleta")["id"]
+    cliente.post(f"/api/objetivos/{viaje}/movimientos", headers=h("Ana"), json={"tipo": "aporte", "monto": 7000})
+    comprobar("antes: el viaje tiene movimientos", contar("movimientos", "objetivo_id = ?", viaje) > 0, True)
+
+    comprobar("Bruno no puede borrar el viaje de Ana → 404",
+              cliente.delete(f"/api/objetivos/{viaje}", headers=h("Bruno")).status_code, 404)
+    r = datos(cliente.delete(f"/api/objetivos/{viaje}", headers=h("Ana")), 200, "borrar viaje")
+    comprobar("responde qué se borró y con cuánto saldo", (r["borrado"]["nombre"], r["borrado"]["saldo"]),
+              ("Viaje al sur", 7000))
+    comprobar("el viaje ya no existe → 404", cliente.get(f"/api/objetivos/{viaje}", headers=h("Ana")).status_code, 404)
+    comprobar("sus movimientos se borraron", contar("movimientos", "objetivo_id = ?", viaje), 0)
+    comprobar("su presupuesto se borró", contar("presupuesto_items", "objetivo_id = ?", viaje), 0)
+    comprobar("borrarlo de nuevo → 404", cliente.delete(f"/api/objetivos/{viaje}", headers=h("Ana")).status_code, 404)
+    activos = cliente.get(f"/api/espacios/{esp}/objetivos", headers=h("Ana"), query_string={"estado": "activo"}).get_json()
+    comprobar("las prioridades quedan seguidas (1, 2, …)", [o["prioridad"] for o in activos],
+              list(range(1, len(activos) + 1)))
+    comprobar("los demás propósitos siguen ahí", otro in [o["id"] for o in activos], True)
+
+    # Espacio compartido: Ana dueña, Carla integrante
+    grupo = datos(cliente.post("/api/espacios", headers=h("Ana"), json={"nombre": "Paseo"}), 201, "crear paseo")["id"]
+    cliente.post(f"/api/espacios/{grupo}/miembros", headers=h("Ana"), json={"email": "carla@mail.cl"})
+    de_ana = datos(cliente.post(f"/api/espacios/{grupo}/objetivos", headers=h("Ana"), json={
+        "tipo": "ahorro", "nombre": "Cabaña", "monto_meta": 100000}), 201, "Ana crea cabaña")["id"]
+    de_carla = datos(cliente.post(f"/api/espacios/{grupo}/objetivos", headers=h("Carla"), json={
+        "tipo": "ahorro", "nombre": "Asado", "monto_meta": 30000}), 201, "Carla crea asado")["id"]
+    otro_de_carla = datos(cliente.post(f"/api/espacios/{grupo}/objetivos", headers=h("Carla"), json={
+        "tipo": "ahorro", "nombre": "Bencina", "monto_meta": 20000}), 201, "Carla crea bencina")["id"]
+    comprobar("Carla (integrante) no puede borrar lo que creó Ana → 403",
+              cliente.delete(f"/api/objetivos/{de_ana}", headers=h("Carla")).status_code, 403)
+    comprobar("Carla sí puede borrar lo que ella creó",
+              cliente.delete(f"/api/objetivos/{de_carla}", headers=h("Carla")).status_code, 200)
+    comprobar("la dueña puede borrar lo que creó otra persona",
+              cliente.delete(f"/api/objetivos/{otro_de_carla}", headers=h("Ana")).status_code, 200)
 
 
 @seccion
@@ -220,5 +268,6 @@ if __name__ == "__main__":
     editar_espacio()
     aportes_del_grupo()
     presupuestos()
+    borrar_objetivos()
     migracion()
     resumen()
