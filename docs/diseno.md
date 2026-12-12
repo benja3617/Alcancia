@@ -8,9 +8,13 @@
 **Incluido**
 - Cuentas de usuario con registro e inicio de sesión.
 - Espacios ilimitados por usuario: individuales y compartidos.
-- Objetivos de ahorro con barra de progreso.
+- Propósitos con nombre libre, de dos tipos: **ahorros** (juntar un monto antes
+  de una fecha) y **pagos** (cuotas fijas con fechas de vencimiento).
+- **Planificador por prioridad**: la persona indica cuánto puede apartar por
+  período y en qué orden le importan sus propósitos; el sistema reparte y avisa
+  qué no alcanza a cumplirse.
 - Movimientos: aportes, retiros y correcciones (con auditoría).
-- Planificador inteligente y simulador.
+- Simulador: cambiar capacidad, plazos o prioridades y ver cómo cambia el plan.
 - Presupuestos por categoría (planificado vs. real).
 - Dashboard, estadísticas y gráficos.
 
@@ -66,6 +70,8 @@ mi_proyecto/
 | email | texto | único, se usa para iniciar sesión y para ser agregado a espacios |
 | nombre | texto | |
 | password_hash | texto | **nunca** la contraseña real |
+| frecuencia | texto | `semanal` o `mensual`: cómo planifica (según cómo recibe su dinero) |
+| capacidad | entero | cuánto puede apartar **por período**; vacío = aún no lo define |
 | creado_en | fecha-hora | |
 
 ### sesiones
@@ -102,12 +108,18 @@ Un espacio individual tiene exactamente 1 miembro (el dueño).
 |---|---|---|
 | id | entero | |
 | espacio_id | → espacios.id | la modalidad sale del espacio, no se repite aquí |
-| nombre | texto | |
+| tipo | texto | `ahorro` o `pago` |
+| nombre | texto | libre: "Viaje al sur", "Porque sí" |
 | descripcion | texto | opcional |
 | categoria | texto | de una lista fija (viajes, tecnología, educación…) |
 | icono | texto | un emoji o nombre de icono |
 | monto_meta | entero | en la unidad mínima de la moneda |
-| fecha_limite | fecha | opcional |
+| fecha_limite | fecha | ahorro: opcional · pago: fecha de la última cuota |
+| prioridad | entero | 1 = lo más importante; la elige la persona |
+| monto_cuota | entero | solo pagos |
+| cantidad_cuotas | entero | solo pagos |
+| fecha_primera_cuota | fecha | solo pagos |
+| frecuencia_cuota | texto | solo pagos: `semanal` o `mensual` |
 | estado | texto | `activo`, `completado`, `archivado` |
 | creado_por | → usuarios.id | |
 | creado_en | fecha-hora | |
@@ -115,6 +127,12 @@ Un espacio individual tiene exactamente 1 miembro (el dueño).
 
 No hay columna `saldo` ni `monto_inicial`: el monto inicial se registra como el
 primer movimiento (tipo `aporte`).
+
+**Reglas de los pagos**
+- La base de datos exige que un pago tenga todos sus datos de cuotas y que
+  `monto_meta = monto_cuota × cantidad_cuotas`. Un ahorro no puede tener cuotas.
+- En un pago, un `aporte` significa "pagué / aparté para la cuota". No se
+  permiten `retiro` en pagos.
 
 ### movimientos
 | campo | tipo | notas |
@@ -163,6 +181,36 @@ primer movimiento (tipo `aporte`).
 
 ---
 
+## El planificador por prioridad
+
+**Entradas**: la `capacidad` y `frecuencia` de la persona, sus propósitos activos
+ordenados por `prioridad`, lo que lleva cada uno, y la fecha de hoy.
+
+**Idea clave**: un pago es una **serie de mini-metas**. Una cuota de $20.000 que
+vence el día 5 es "juntar $20.000 antes del día 5". Así ahorros y pagos usan el
+mismo motor, aunque la persona planifique por semana y la cuota sea mensual.
+
+**Para cada período** (semana o mes), desde hoy:
+1. Calcular cuánto **pide** cada propósito:
+   - ahorro: `ceil(lo que falta / períodos que quedan hasta su fecha)`;
+     sin fecha: lo que sobre después de los demás.
+   - pago: lo que falta para la **próxima cuota**, repartido en los períodos
+     que quedan hasta que vence.
+2. Repartir la capacidad **en orden de prioridad**: cada uno recibe lo que pide
+   o lo que quede, lo que sea menor.
+3. Sumar lo asignado al saldo simulado de cada propósito y pasar al período siguiente.
+
+**Salidas**
+- Un calendario: cuánto va a cada propósito en cada período (un generador que
+  entrega un período a la vez).
+- Por propósito: fecha estimada en que se logra y si cumple su plazo.
+- Avisos: qué cuota queda sin cubrir, cuánto sobra en cada período.
+
+**Se recalcula siempre** desde los movimientos reales: si un mes se aportó
+menos, el plan de los meses siguientes sube solo.
+
+---
+
 ## Relaciones
 
 ```
@@ -194,9 +242,9 @@ Cada etapa termina con algo que funciona y se puede probar.
 1. **Flask básico**: primer endpoint, ver JSON en el navegador y pedirlo con `requests`.
 2. **Base de datos y modelos**: tablas `usuarios`, `espacios`, `miembros`, `objetivos`, `movimientos`.
 3. **Autenticación**: registro, login, contraseñas con hash (`hashlib`), tokens (`secrets`), tabla `sesiones`.
-4. **Espacios individuales + objetivos + movimientos**, con la regla de permisos y el saldo calculado. Tests.
-5. **Frontend Streamlit conectado**: login, crear objetivo, registrar movimientos, barra de progreso.
-6. **Planificador y simulador** (Python puro + tests).
+4. **Espacios individuales + propósitos (ahorros y pagos) + movimientos**, con la regla de permisos y el saldo calculado. Tests.
+5. **Planificador por prioridad y simulador** (Python puro + tests): el corazón de la app.
+6. **Frontend Streamlit conectado**: login, crear propósitos, ordenar prioridades, ver el plan, registrar movimientos.
 7. **Dashboard y estadísticas** con pandas y Plotly.
 8. **Espacios compartidos**: agregar integrante por email, aportes por persona, plan por integrante.
 9. **Presupuestos**: ítems por categoría, gastos reales, comparación.
@@ -212,7 +260,7 @@ Cada etapa termina con algo que funciona y se puede probar.
 | 3 | `namedtuple`, `defaultdict`, sets | Aportes por integrante, IDs de miembros |
 | 4 | Herencia, polimorfismo, clases abstractas, `@property`, decoradores, UML | `Movimiento` abstracto → `Aporte` / `Retiro` / `Correccion`; `saldo` como property; `@requiere_login` |
 | 5 | Excepciones personalizadas, iteradores, generadores | `SaldoInsuficiente`, `PermisoDenegado` → códigos HTTP |
-| 8 | Funciones puras, `map`/`filter`/`reduce`, generadores, `itertools` | Planificador, simulador, evolución del saldo con `accumulate` |
+| 8 | Funciones puras, `map`/`filter`/`reduce`, generadores, `itertools` | Planificador por prioridad (generador de períodos), simulador, evolución del saldo con `accumulate` |
 | 9 | Race conditions, `Lock` | Retiros simultáneos en espacios compartidos |
 | 10 | JSON, HTTP, Flask, requests | Todo el servidor y la comunicación con Streamlit |
 | 11 | Bytes, encoding | Hash de contraseñas con `hashlib`, tokens con `secrets` |

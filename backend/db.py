@@ -1,6 +1,8 @@
 """Conexión a la base de datos SQLite y creación de las tablas."""
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 # El archivo de la base de datos vive junto a este archivo: backend/ahorros.db
@@ -14,6 +16,10 @@ CREATE TABLE IF NOT EXISTS usuarios (
     email         TEXT    NOT NULL UNIQUE,
     nombre        TEXT    NOT NULL,
     password_hash TEXT    NOT NULL,
+    -- Cómo planifica esta persona: cada cuánto recibe su dinero y cuánto puede apartar
+    frecuencia    TEXT    NOT NULL DEFAULT 'mensual'
+                  CHECK (frecuencia IN ('semanal', 'mensual')),
+    capacidad     INTEGER CHECK (capacidad >= 0),  -- por período; NULL = aún no la define
     creado_en     TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -43,17 +49,37 @@ CREATE TABLE IF NOT EXISTS miembros (
 CREATE TABLE IF NOT EXISTS objetivos (
     id            INTEGER PRIMARY KEY,
     espacio_id    INTEGER NOT NULL REFERENCES espacios(id),
+    tipo          TEXT    NOT NULL DEFAULT 'ahorro' CHECK (tipo IN ('ahorro', 'pago')),
     nombre        TEXT    NOT NULL,
     descripcion   TEXT,
     categoria     TEXT    NOT NULL,
     icono         TEXT,
     monto_meta    INTEGER NOT NULL CHECK (monto_meta > 0),
     fecha_limite  TEXT,
+    -- 1 = lo más importante. Decide el orden de reparto cuando el dinero no alcanza
+    prioridad     INTEGER NOT NULL DEFAULT 1 CHECK (prioridad >= 1),
+    -- Solo para tipo 'pago': cuotas fijas
+    monto_cuota         INTEGER,
+    cantidad_cuotas     INTEGER,
+    fecha_primera_cuota TEXT,
+    frecuencia_cuota    TEXT CHECK (frecuencia_cuota IN ('semanal', 'mensual')),
     estado        TEXT    NOT NULL DEFAULT 'activo'
                   CHECK (estado IN ('activo', 'completado', 'archivado')),
     creado_por    INTEGER NOT NULL REFERENCES usuarios(id),
     creado_en     TEXT    NOT NULL DEFAULT (datetime('now')),
-    completado_en TEXT
+    completado_en TEXT,
+    -- Un ahorro no tiene cuotas; un pago tiene todos sus datos de cuotas
+    -- y su meta es exactamente cuota × cantidad
+    CHECK (
+        (tipo = 'ahorro'
+            AND monto_cuota IS NULL AND cantidad_cuotas IS NULL
+            AND fecha_primera_cuota IS NULL AND frecuencia_cuota IS NULL)
+        OR
+        (tipo = 'pago'
+            AND monto_cuota > 0 AND cantidad_cuotas > 0
+            AND fecha_primera_cuota IS NOT NULL AND frecuencia_cuota IS NOT NULL
+            AND monto_meta = monto_cuota * cantidad_cuotas)
+    )
 );
 
 CREATE TABLE IF NOT EXISTS movimientos (
@@ -85,15 +111,32 @@ def conectar() -> sqlite3.Connection:
     return conexion
 
 
+@contextmanager
+def transaccion() -> Iterator[sqlite3.Connection]:
+    """Abre una conexión, y al salir del with: guarda todo (o nada, si hubo error) y la cierra.
+
+    Uso:
+        with transaccion() as conexion:
+            conexion.execute(...)
+            conexion.execute(...)   # si esto falla, lo anterior tampoco se guarda
+    """
+    conexion = conectar()
+    try:
+        with conexion:  # commit si todo salió bien, rollback si hubo una excepción
+            yield conexion
+    finally:
+        conexion.close()
+
+
 def crear_tablas() -> None:
     """Crea las tablas que todavía no existan. Se puede llamar muchas veces."""
-    with conectar() as conexion:
+    with transaccion() as conexion:
         conexion.executescript(ESQUEMA)
 
 
 if __name__ == "__main__":
     crear_tablas()
-    with conectar() as conexion:
+    with transaccion() as conexion:
         filas = conexion.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
         ).fetchall()
