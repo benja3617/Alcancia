@@ -1,26 +1,16 @@
 """Pruebas de registro, login y del decorador @requiere_login.
 
-Ejecutar con: python backend/probar_auth.py
+Ejecutar desde mi_proyecto con:  python -m tests.probar_auth
 Usa una base de datos temporal: no toca backend/ahorros.db.
 """
 
-import tempfile
-from pathlib import Path
-
-import db
-
-db.RUTA_DB = Path(tempfile.mkdtemp()) / "prueba.db"  # ANTES de importar el servidor
+from tests.utilidades import comprobar, resumen  # primero: cambia la base de datos a una temporal
 
 from flask import g, jsonify  # noqa: E402
 
-from seguridad import hashear_password, requiere_login, verificar_password  # noqa: E402
-from servidor import app  # noqa: E402
-
-
-def comprobar(descripcion: str, obtenido, esperado) -> None:
-    estado = "✅" if obtenido == esperado else "❌"
-    print(f"{estado} {descripcion}: obtenido={obtenido!r}, esperado={esperado!r}")
-    assert obtenido == esperado
+from backend import db  # noqa: E402
+from backend.seguridad import hashear_password, requiere_login, verificar_password  # noqa: E402
+from backend.servidor import app  # noqa: E402
 
 
 # Ruta de prueba protegida, solo existe durante este archivo
@@ -118,4 +108,4 @@ with db.transaccion() as conexion:
 r = cliente.get("/api/prueba-protegida", headers={"Authorization": f"Bearer {token}"})
 comprobar("token vencido → código", r.status_code, 401)
 
-print("\nTodas las pruebas pasaron 🎉")
+resumen()

@@ -1,0 +1,13 @@
+[
+    {"id": "viajes", "nombre": "Viajes", "icono": "✈️"},
+    {"id": "tecnologia", "nombre": "Tecnología", "icono": "💻"},
+    {"id": "educacion", "nombre": "Educación", "icono": "📚"},
+    {"id": "salidas", "nombre": "Salidas", "icono": "🎉"},
+    {"id": "eventos", "nombre": "Eventos y celebraciones", "icono": "🎂"},
+    {"id": "hogar", "nombre": "Hogar", "icono": "🏠"},
+    {"id": "salud", "nombre": "Salud", "icono": "🩺"},
+    {"id": "deudas", "nombre": "Deudas y cuotas", "icono": "💳"},
+    {"id": "emergencias", "nombre": "Emergencias", "icono": "🚨"},
+    {"id": "porque_si", "nombre": "Porque sí", "icono": "✨"},
+    {"id": "otro", "nombre": "Otro", "icono": "📦"}
+]

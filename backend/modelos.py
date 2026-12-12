@@ -1,8 +1,10 @@
-"""Modelos del dominio: la familia de movimientos (Semana 4: abstractas + polimorfismo)."""
+"""Modelos del dominio: movimientos y propósitos (Semana 4: abstractas + polimorfismo)."""
 
 from abc import ABC, abstractmethod
+from datetime import date
 
-from excepciones import SaldoInsuficiente
+from backend.excepciones import OperacionInvalida, SaldoInsuficiente
+from backend.fechas import sumar_periodos
 
 
 class Movimiento(ABC):
@@ -104,12 +106,27 @@ def movimiento_desde_fila(fila) -> Movimiento:
 
 
 class Objetivo:
-    """Una meta de ahorro. El saldo NO se guarda: se calcula desde los movimientos."""
+    """Base de los propósitos. El saldo NO se guarda: se calcula desde los movimientos.
 
-    def __init__(self, id, nombre, monto_meta):
+    No se usa directo: se crea un ObjetivoAhorro o un ObjetivoPago.
+    """
+
+    tipo: str = ""
+
+    def __init__(self, id, espacio_id, nombre, monto_meta, *, categoria="otro",
+                 descripcion=None, icono=None, prioridad=1, fecha_limite: date | None = None,
+                 estado="activo", completado_en=None):
         self.id = id
+        self.espacio_id = espacio_id
         self.nombre = nombre
         self.monto_meta = monto_meta
+        self.categoria = categoria
+        self.descripcion = descripcion
+        self.icono = icono
+        self.prioridad = prioridad
+        self.fecha_limite = fecha_limite
+        self.estado = estado
+        self.completado_en = completado_en
         self.movimientos: list[Movimiento] = []
 
     @property
@@ -139,12 +156,105 @@ class Objetivo:
     def to_dict(self) -> dict:
         return {
             "id": self.id,
+            "espacio_id": self.espacio_id,
+            "tipo": self.tipo,
             "nombre": self.nombre,
+            "descripcion": self.descripcion,
+            "categoria": self.categoria,
+            "icono": self.icono,
+            "prioridad": self.prioridad,
             "monto_meta": self.monto_meta,
+            "fecha_limite": self.fecha_limite.isoformat() if self.fecha_limite else None,
+            "estado": self.estado,
+            "completado_en": self.completado_en,
             "saldo": self.saldo,
             "falta": self.falta,
             "porcentaje": self.porcentaje,
         }
 
     def __repr__(self) -> str:
-        return f"Objetivo(id={self.id}, nombre={self.nombre!r}, saldo={self.saldo}/{self.monto_meta})"
+        return (f"{type(self).__name__}(id={self.id}, nombre={self.nombre!r}, "
+                f"saldo={self.saldo}/{self.monto_meta})")
+
+
+class ObjetivoAhorro(Objetivo):
+    """Juntar un monto, opcionalmente antes de una fecha."""
+
+    tipo = "ahorro"
+
+
+class ObjetivoPago(Objetivo):
+    """Cuotas fijas: la meta es cuota × cantidad y la fecha límite es la última cuota."""
+
+    tipo = "pago"
+
+    def __init__(self, id, espacio_id, nombre, *, monto_cuota: int, cantidad_cuotas: int,
+                 fecha_primera_cuota: date, frecuencia_cuota: str, **otros):
+        self.monto_cuota = monto_cuota
+        self.cantidad_cuotas = cantidad_cuotas
+        self.fecha_primera_cuota = fecha_primera_cuota
+        self.frecuencia_cuota = frecuencia_cuota
+        ultima = sumar_periodos(fecha_primera_cuota, cantidad_cuotas - 1, frecuencia_cuota)
+        super().__init__(id, espacio_id, nombre, monto_cuota * cantidad_cuotas,
+                         fecha_limite=ultima, **otros)
+
+    def agregar(self, movimiento: Movimiento) -> None:
+        # Polimorfismo: misma llamada, regla extra solo para pagos
+        if isinstance(movimiento, Retiro):
+            raise OperacionInvalida("En un pago no se pueden hacer retiros")
+        super().agregar(movimiento)
+
+    @property
+    def cuotas_pagadas(self) -> int:
+        return min(self.saldo // self.monto_cuota, self.cantidad_cuotas)
+
+    def fechas_de_cuotas(self):
+        """Generador: entrega (número, fecha) de cada cuota, una a la vez (Semana 8)."""
+        for i in range(self.cantidad_cuotas):
+            yield i + 1, sumar_periodos(self.fecha_primera_cuota, i, self.frecuencia_cuota)
+
+    @property
+    def proxima_cuota(self) -> dict | None:
+        """La primera cuota que todavía no está cubierta, o None si ya se pagó todo."""
+        for numero, fecha in self.fechas_de_cuotas():
+            if numero > self.cuotas_pagadas:
+                return {"numero": numero, "fecha": fecha.isoformat(), "monto": self.monto_cuota}
+        return None
+
+    def to_dict(self) -> dict:
+        datos = super().to_dict()
+        datos.update({
+            "monto_cuota": self.monto_cuota,
+            "cantidad_cuotas": self.cantidad_cuotas,
+            "fecha_primera_cuota": self.fecha_primera_cuota.isoformat(),
+            "frecuencia_cuota": self.frecuencia_cuota,
+            "cuotas_pagadas": self.cuotas_pagadas,
+            "proxima_cuota": self.proxima_cuota,
+        })
+        return datos
+
+
+def _a_fecha(texto: str | None) -> date | None:
+    return date.fromisoformat(texto) if texto else None
+
+
+def objetivo_desde_fila(fila) -> Objetivo:
+    """Crea un ObjetivoAhorro u ObjetivoPago a partir de una fila de la tabla objetivos."""
+    comunes = {
+        "categoria": fila["categoria"],
+        "descripcion": fila["descripcion"],
+        "icono": fila["icono"],
+        "prioridad": fila["prioridad"],
+        "estado": fila["estado"],
+        "completado_en": fila["completado_en"],
+    }
+    if fila["tipo"] == "ahorro":
+        return ObjetivoAhorro(fila["id"], fila["espacio_id"], fila["nombre"], fila["monto_meta"],
+                              fecha_limite=_a_fecha(fila["fecha_limite"]), **comunes)
+    if fila["tipo"] == "pago":
+        return ObjetivoPago(fila["id"], fila["espacio_id"], fila["nombre"],
+                            monto_cuota=fila["monto_cuota"],
+                            cantidad_cuotas=fila["cantidad_cuotas"],
+                            fecha_primera_cuota=_a_fecha(fila["fecha_primera_cuota"]),
+                            frecuencia_cuota=fila["frecuencia_cuota"], **comunes)
+    raise ValueError(f"Tipo de objetivo desconocido: {fila['tipo']!r}")

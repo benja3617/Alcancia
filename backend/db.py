@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS movimientos (
 
 def conectar() -> sqlite3.Connection:
     """Abre una conexión nueva a la base de datos."""
-    conexion = sqlite3.connect(RUTA_DB)
+    conexion = sqlite3.connect(RUTA_DB, timeout=10)  # espera hasta 10 s si está ocupada
     # Cada fila se podrá leer como diccionario: fila["email"] en vez de fila[1]
     conexion.row_factory = sqlite3.Row
     # SQLite NO revisa las claves foráneas a menos que se lo pidas, en cada conexión
@@ -112,17 +112,25 @@ def conectar() -> sqlite3.Connection:
 
 
 @contextmanager
-def transaccion() -> Iterator[sqlite3.Connection]:
+def transaccion(inmediata: bool = False) -> Iterator[sqlite3.Connection]:
     """Abre una conexión, y al salir del with: guarda todo (o nada, si hubo error) y la cierra.
 
     Uso:
         with transaccion() as conexion:
             conexion.execute(...)
             conexion.execute(...)   # si esto falla, lo anterior tampoco se guarda
+
+    inmediata=True reserva la base de datos para escribir DESDE EL COMIENZO:
+    si otra solicitud ya la tiene reservada, esta espera su turno. Es el `Lock`
+    de la Semana 9, pero a nivel de base de datos. Se usa cuando hay que
+    "leer, decidir y escribir" sin que nadie cambie nada entremedio
+    (por ejemplo: revisar el saldo y luego registrar un retiro).
     """
     conexion = conectar()
     try:
         with conexion:  # commit si todo salió bien, rollback si hubo una excepción
+            if inmediata:
+                conexion.execute("BEGIN IMMEDIATE")
             yield conexion
     finally:
         conexion.close()

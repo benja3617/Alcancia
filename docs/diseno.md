@@ -39,25 +39,51 @@ Regla: **Streamlit nunca toca la base de datos.** Todo pasa por Flask, que es
 quien verifica quién eres y qué puedes ver (misma separación front-end /
 back-end que en PyQt, Semana 13).
 
-### Estructura de carpetas (se irá creando por etapas)
+### Estructura de carpetas
+
+Se ejecuta siempre desde `mi_proyecto/`:
+`python -m backend.servidor` (servidor) y `python -m tests.probar_objetivos` (pruebas).
 
 ```
 mi_proyecto/
-├── backend/
-│   ├── servidor.py        ← crea la app Flask y registra las rutas
-│   ├── db.py              ← conexión a la base de datos (sqlite3)
-│   ├── modelos.py         ← clases: Usuario, Espacio, Objetivo, Movimiento…
-│   ├── excepciones.py     ← SaldoInsuficiente, PermisoDenegado…
+├── backend/               ← paquete de Python (tiene __init__.py)
+│   ├── servidor.py        ← crea la app, registra Blueprints y manejadores de error
+│   ├── db.py              ← esquema SQL, conexión y transaccion(inmediata=...)
+│   ├── modelos.py         ← Movimiento → Aporte/Retiro/Correccion; Objetivo → Ahorro/Pago
+│   ├── excepciones.py     ← ErrorApp → OperacionInvalida (400), NoEncontrado (404), SaldoInsuficiente (400)
+│   ├── permisos.py        ← cargar_espacio / cargar_objetivo: LA regla de permisos
+│   ├── validaciones.py    ← leer_entero, leer_texto, leer_fecha, leer_opcion
 │   ├── seguridad.py       ← hash de contraseñas, tokens, @requiere_login
-│   ├── planificador.py    ← funciones puras del planificador
-│   └── rutas/             ← endpoints agrupados por tema (Blueprints)
-├── frontend/
-│   ├── app.py             ← Streamlit
-│   ├── pages/             ← una página por sección
-│   └── api.py             ← funciones que llaman al servidor con requests
-├── tests/
+│   ├── fechas.py          ← hoy(), sumar_meses, sumar_periodos
+│   ├── categorias.py      ← lee categorias.json
+│   ├── categorias.json    ← lista fija de categorías
+│   └── rutas/             ← Blueprints: auth.py, espacios.py, objetivos.py
+├── frontend/              ← (etapa 6) Streamlit
+├── tests/                 ← probar_modelos, probar_auth, probar_objetivos + utilidades
 └── docs/
 ```
+
+### API (etapa 4)
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| POST | `/api/registro` | crear cuenta (+ "Mi espacio") |
+| POST | `/api/login` · `/api/logout` | iniciar / cerrar sesión |
+| GET · PATCH | `/api/yo` | ver mis datos · cambiar frecuencia y capacidad |
+| GET | `/api/categorias` | lista de categorías (pública) |
+| GET | `/api/espacios` | mis espacios |
+| GET · POST | `/api/espacios/<id>/objetivos` | listar · crear propósito (ahorro o pago) |
+| PUT | `/api/espacios/<id>/prioridades` | reordenar `{"orden": [ids]}` |
+| GET · PATCH | `/api/objetivos/<id>` | detalle con movimientos · editar / completar / archivar |
+| POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
+
+Todas las rutas (salvo registro, login y categorías) exigen
+`Authorization: Bearer <token>`. Los errores siempre llegan como `{"error": "..."}`.
+
+**Concurrencia**: las rutas que "leen, deciden y escriben" (movimientos,
+prioridades) usan `transaccion(inmediata=True)`, que reserva la base de datos
+desde el inicio. La prueba de concurrencia lanza 10 retiros simultáneos: sin
+esa reserva el saldo terminaba en −500; con ella, exactamente en 0.
 
 ---
 

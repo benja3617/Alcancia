@@ -10,7 +10,7 @@ from functools import wraps
 
 from flask import g, jsonify, request
 
-from db import transaccion
+from backend.db import transaccion
 
 # Cuántas veces se repite el hash. Más vueltas = más lento para un atacante
 # que intente adivinar contraseñas. 600.000 es lo recomendado hoy para SHA-256.
