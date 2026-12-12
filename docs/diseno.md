@@ -57,9 +57,10 @@ mi_proyecto/
 │   ├── fechas.py          ← hoy(), sumar_meses, sumar_periodos
 │   ├── categorias.py      ← lee categorias.json
 │   ├── categorias.json    ← lista fija de categorías
-│   └── rutas/             ← Blueprints: auth.py, espacios.py, objetivos.py
+│   ├── planificador.py    ← el planificador por prioridad (funciones puras)
+│   └── rutas/             ← Blueprints: auth.py, espacios.py, objetivos.py, plan.py
 ├── frontend/              ← (etapa 6) Streamlit
-├── tests/                 ← probar_modelos, probar_auth, probar_objetivos + utilidades
+├── tests/                 ← probar_modelos, probar_auth, probar_objetivos, probar_planificador
 └── docs/
 ```
 
@@ -76,6 +77,8 @@ mi_proyecto/
 | PUT | `/api/espacios/<id>/prioridades` | reordenar `{"orden": [ids]}` |
 | GET · PATCH | `/api/objetivos/<id>` | detalle con movimientos · editar / completar / archivar |
 | POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
+| GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
+| POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
 
 Todas las rutas (salvo registro, login y categorías) exigen
 `Authorization: Bearer <token>`. Los errores siempre llegan como `{"error": "..."}`.
@@ -209,31 +212,41 @@ primer movimiento (tipo `aporte`).
 
 ## El planificador por prioridad
 
-**Entradas**: la `capacidad` y `frecuencia` de la persona, sus propósitos activos
-ordenados por `prioridad`, lo que lleva cada uno, y la fecha de hoy.
+Vive en `backend/planificador.py` y son **funciones puras**: no leen la base de
+datos ni la hora. Por eso el simulador es la misma función con otros datos.
 
-**Idea clave**: un pago es una **serie de mini-metas**. Una cuota de $20.000 que
-vence el día 5 es "juntar $20.000 antes del día 5". Así ahorros y pagos usan el
-mismo motor, aunque la persona planifique por semana y la cuota sea mensual.
+**Entradas**: los propósitos activos (como `PropositoPlan`: meta, saldo, prioridad,
+fecha límite y, si es pago, el vencimiento de cada cuota), la `capacidad` y la
+`frecuencia` de la persona, y la fecha de inicio.
 
-**Para cada período** (semana o mes), desde hoy:
-1. Calcular cuánto **pide** cada propósito:
-   - ahorro: `ceil(lo que falta / períodos que quedan hasta su fecha)`;
-     sin fecha: lo que sobre después de los demás.
-   - pago: lo que falta para la **próxima cuota**, repartido en los períodos
-     que quedan hasta que vence.
-2. Repartir la capacidad **en orden de prioridad**: cada uno recibe lo que pide
-   o lo que quede, lo que sea menor.
-3. Sumar lo asignado al saldo simulado de cada propósito y pasar al período siguiente.
+**Decisiones**
+- Se reparte en **orden de prioridad**: cada uno recibe lo que pide o lo que quede.
+- Un ahorro **sin fecha** recibe solo **lo que sobra** después de los que tienen plazo.
+- Lo que sobra en un período **queda libre**: se muestra, no se adelanta solo.
+- El dinero de un período se considera apartado **al comienzo** del período.
+- Sin capacidad definida, cada uno recibe lo que pide: así se ve cuánto haría falta.
 
-**Salidas**
-- Un calendario: cuánto va a cada propósito en cada período (un generador que
-  entrega un período a la vez).
-- Por propósito: fecha estimada en que se logra y si cumple su plazo.
-- Avisos: qué cuota queda sin cubrir, cuánto sobra en cada período.
+**Cuánto pide cada propósito en un período**
+- Ahorro con fecha: `ceil(falta / períodos que empiezan antes de la fecha)`.
+  Si la fecha ya pasó, pide todo lo que falta.
+- Pago: cada cuota es una **mini-meta** ("tener m cuotas cubiertas antes de su
+  vencimiento"); se calcula lo que pide cada una y se toma la **mayor**. Así
+  funciona aunque se planifique por mes y las cuotas sean semanales.
 
-**Se recalcula siempre** desde los movimientos reales: si un mes se aportó
-menos, el plan de los meses siguientes sube solo.
+**El motor** (`planificar`) es un generador: simula período a período, reparte,
+actualiza saldos simulados y entrega cada `Periodo`. Se detiene cuando todo está
+completo, cuando un período no asigna nada (capacidad 0) o a los 10 años.
+
+**Salidas** (`plan_completo`)
+- `periodos`: por cada semana o mes, cuánto pidió y recibió cada propósito,
+  cuánto sobra y avisos (cuotas sin cubrir, atrasos).
+- `resumen`: por propósito, fecha estimada en que se completa, si cumple su plazo
+  y cuántos días de atraso.
+- `necesario_primer_periodo` y `alcanza`: cuánto haría falta para ir al día.
+
+**Se recalcula siempre** desde los saldos reales: si un mes se aportó menos, los
+períodos siguientes piden más, y un propósito atrasado puede ponerse al día
+cuando otro termina y libera dinero.
 
 ---
 

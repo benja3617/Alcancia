@@ -50,3 +50,29 @@ def cargar_objetivo(conexion: sqlite3.Connection, usuario_id: int, objetivo_id: 
     # Se agregan directo a la lista (sin .agregar()): ya fueron validados al guardarse
     objetivo.movimientos = [movimiento_desde_fila(f) for f in filas_movimientos]
     return objetivo
+
+
+def cargar_objetivos_activos(conexion: sqlite3.Connection, usuario_id: int,
+                             espacio_id: int) -> list[Objetivo]:
+    """Los propósitos ACTIVOS de un espacio, con sus movimientos, solo si eres miembro."""
+    cargar_espacio(conexion, usuario_id, espacio_id)  # 404 si no es tuyo
+    filas = conexion.execute(
+        "SELECT * FROM objetivos WHERE espacio_id = ? AND estado = 'activo' ORDER BY prioridad, id",
+        (espacio_id,),
+    ).fetchall()
+    movimientos = conexion.execute(
+        "SELECT mv.* FROM movimientos mv JOIN objetivos o ON o.id = mv.objetivo_id "
+        "WHERE o.espacio_id = ? AND o.estado = 'activo' ORDER BY mv.fecha, mv.id",
+        (espacio_id,),
+    ).fetchall()
+
+    por_objetivo: dict[int, list] = {}
+    for fila in movimientos:
+        por_objetivo.setdefault(fila["objetivo_id"], []).append(movimiento_desde_fila(fila))
+
+    objetivos = []
+    for fila in filas:
+        objetivo = objetivo_desde_fila(fila)
+        objetivo.movimientos = por_objetivo.get(objetivo.id, [])
+        objetivos.append(objetivo)
+    return objetivos
