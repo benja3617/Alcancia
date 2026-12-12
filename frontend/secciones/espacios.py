@@ -88,7 +88,7 @@ def mostrar() -> None:
     with c2:
         st.markdown("**Configuración**")
         st.caption(f"Capacidad del grupo: **{dinero(espacio['capacidad']) if espacio['capacidad'] is not None else 'sin definir'}** "
-                   f"por {FRECUENCIA[espacio['frecuencia']]}. Se cambia en *Plan y simulador*.")
+                   f"por {FRECUENCIA[espacio['frecuencia']]}. Se cambia en *Inicio*.")
         if es_dueno:
             with st.form("renombrar"):
                 nuevo_nombre = st.text_input("Nombre del espacio", value=espacio["nombre"], max_chars=60)

@@ -72,7 +72,7 @@ mi_proyecto/
 │                             estadisticas, presupuestos, espacios, perfil
 ├── .streamlit/config.toml ← tema (colores) de Streamlit
 ├── wsgi.py                ← entrada del backend al publicarlo
-├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos, _ahorrado
+├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos, _ahorrado, _disponible
 └── docs/                  ← diseno.md y publicar.md
 ```
 
@@ -96,6 +96,7 @@ mi_proyecto/
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
 | DELETE | `/api/objetivos/<id>` | borra un propósito **para siempre**, con sus movimientos y presupuesto (dueño del espacio o quien lo creó) |
+| POST | `/api/espacios/<id>/plan/sobrante` | lo que sobró del período (ya cumplido): `{"destino": "disponible"}` o el id de un ahorro sin fecha. Una vez por período, solo en el espacio personal |
 | POST | `/api/espacios/<id>/plan/registrar` | botón "Ahorrado": `completo`, `prioridad` (con `monto`) o `manual` (con `montos`) |
 | GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
 | PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
@@ -289,6 +290,14 @@ completo, cuando un período no asigna nada (capacidad 0) o a los 10 años.
 - `resumen`: por propósito, fecha estimada en que se completa, si cumple su plazo
   y cuántos días de atraso.
 - `necesario_primer_periodo` y `alcanza`: cuánto haría falta para ir al día.
+
+**Total disponible y lo que sobra.** Cada persona tiene un `disponible`: su plata libre,
+que escribe ella misma (`PATCH /api/yo`). Cuando el período ya está cumplido y sobra algo
+(capacidad − lo que repartió el plan), la persona elige: mandarlo a un ahorro sin fecha
+("porque sí") o sumarlo al disponible. Si al ahorro le falta menos, el resto va al
+disponible. La tabla `sobrantes` guarda a dónde se fue (UNIQUE por espacio y período).
+Inicio muestra arriba: **total disponible**, **total ahorrado** (saldo de los ahorros) y
+**total deuda** (lo que falta pagar de los pagos en cuotas).
 
 **Botón "Ahorrado"** (`/plan/registrar`): guarda como aportes lo pendiente del período.
 - `completo`: se apartó todo lo que decía el plan.

@@ -12,9 +12,37 @@ st.title(f"🏠 {espacio['nombre']}")
 try:
     objetivos = api.get(f"/api/espacios/{espacio['id']}/objetivos", estado="activo")
     plan = api.get(f"/api/espacios/{espacio['id']}/plan")
+    yo = api.get("/api/yo")
 except api.ErrorAPI as e:
     st.error(e.mensaje)
     st.stop()
+
+
+# ---------------- Lo principal: disponible, ahorrado y deuda ----------------
+def guardar_disponible(monto: int) -> None:
+    try:
+        api.patch("/api/yo", {"disponible": int(monto)})
+    except api.ErrorAPI as e:
+        st.error(e.mensaje)
+    else:
+        avisar("Disponible actualizado")
+        st.rerun()
+
+
+ahorrado_total = sum(o["saldo"] for o in objetivos if o["tipo"] == "ahorro")
+deuda_total = sum(o["monto_meta"] - o["saldo"] for o in objetivos if o["tipo"] == "pago")
+c1, c2, c3 = st.columns(3)
+with c1:
+    st.metric("💵 Total disponible", dinero(yo["disponible"]), border=True,
+              help="La plata libre que tienes. La escribes tú, y se le suma lo que sobra de cada mes.")
+    with st.popover("✏️ Cambiar", width="stretch"):
+        nuevo = st.number_input("¿Cuánto tienes disponible?", min_value=0, value=yo["disponible"], step=10000)
+        if st.button("Guardar", type="primary", width="stretch", key="guardar_disponible"):
+            guardar_disponible(nuevo)
+c2.metric("🐷 Total ahorrado", dinero(ahorrado_total), border=True,
+          help="Lo que llevas juntado en tus ahorros.")
+c3.metric("📅 Total deuda", dinero(deuda_total), border=True,
+          help="Lo que te falta pagar de tus pagos en cuotas.")
 
 if not objetivos:
     st.info("Todavía no tienes propósitos. Crea el primero: un viaje, algo que quieras "
@@ -97,18 +125,54 @@ def enviar(cuerpo: dict) -> None:
     st.rerun()
 
 
-# ---------------- Cifras principales ----------------
-juntado = sum(o["saldo"] for o in objetivos)
-meta = sum(o["monto_meta"] for o in objetivos)
+# ---------------- Lo que sobra del período ----------------
+def mostrar_sobrante(periodo: dict) -> None:
+    """Lo que queda después del plan: a un ahorro sin fecha o al disponible."""
+    usado = plan.get("sobrante_usado")
+    if usado:
+        a_donde = "tu disponible" if usado["destino"] == "disponible" else f"«{usado['destino']}»"
+        st.caption(f"💚 Lo que sobró este {unidad} ({dinero(usado['monto'])}) se fue a {a_donde}.")
+        return
+    monto = periodo["sobrante"]
+    if compartido or periodo["total_pendiente"] > 0:
+        st.caption(f"💚 Sobran {dinero(monto)} este {unidad}" + (
+            ": cuando apartes lo del plan podrás pasarlos a tu disponible o a un ahorro." if not compartido else "."))
+        return
+    # Ahorros "porque sí": sin fecha y con algo que les falte
+    porque_si = [o for o in objetivos if o["tipo"] == "ahorro" and not o["fecha_limite"]
+                 and o["monto_meta"] > o["saldo"]]
+    with st.container(border=True):
+        st.markdown(f"💚 **Te sobraron {dinero(monto)} este {unidad}.** ¿Qué hacemos con ellos?")
+        opciones = [o["id"] for o in porque_si] + ["disponible"]
+        destino = st.radio(
+            "Destino", opciones, label_visibility="collapsed",
+            format_func=lambda d: "💵 Sumarlos a mi disponible" if d == "disponible"
+            else f"{iconos.get(d, '🎯')} Ahorrarlos en «{next(o['nombre'] for o in porque_si if o['id'] == d)}»")
+        if not porque_si:
+            st.caption("No tienes ahorros sin fecha, así que van a tu disponible.")
+        if st.button("Guardar", type="primary", width="stretch", key="usar_sobrante"):
+            try:
+                r = api.post(f"/api/espacios/{espacio['id']}/plan/sobrante", {"destino": destino})
+            except api.ErrorAPI as e:
+                st.error(e.mensaje)
+            else:
+                partes = []
+                if r["al_objetivo"]:
+                    partes.append(f"{dinero(r['al_objetivo'])} al ahorro")
+                if r["al_disponible"]:
+                    partes.append(f"{dinero(r['al_disponible'])} a tu disponible")
+                avisar("Listo: " + " y ".join(partes) + ".")
+                st.rerun()
+
+
+# ---------------- Cifras secundarias, en una línea ----------------
 estimadas = [r["fecha_estimada"] for r in plan["resumen"]]
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Llevas juntado", dinero(juntado), border=True)
-c2.metric("Te falta", dinero(meta - juntado), border=True)
-c3.metric(f"Falta apartar este {unidad}", dinero(primero["total_pendiente"]) if primero else dinero(0),
-          border=True, help=f"Lo que el plan reparte este {unidad}, menos lo que ya aportaste desde el "
-                            f"comienzo del {unidad}.")
-c4.metric("Todo listo en", fecha_corta(max(estimadas)) if estimadas and all(estimadas) else "No alcanza",
-          border=True, help="Cuándo se completaría el último propósito, siguiendo el plan.")
+linea = []
+if primero:
+    linea.append(f"Falta apartar este {unidad}: **{dinero(primero['total_pendiente'])}**")
+linea.append("Todo listo en: **" + (fecha_corta(max(estimadas)) if estimadas and all(estimadas)
+                                    else "no alcanza") + "**")
+st.caption(" · ".join(linea))
 
 atrasados = [r for r in plan["resumen"] if r["cumple_plazo"] is False]
 if plan["capacidad"] is None:
@@ -178,7 +242,7 @@ with izquierda:
                 if corto > 0:
                     st.caption(f"⚠️ Necesitaba {dinero(a['pedido'])} para ir al día: no alcanzó por {dinero(corto)}")
         if primero["sobrante"]:
-            st.caption(f"💚 Sobran {dinero(primero['sobrante'])} este {unidad}: quedan libres.")
+            mostrar_sobrante(primero)
         for aviso in primero["avisos"]:
             if "cuota" in aviso:
                 st.error(aviso, icon="📅")

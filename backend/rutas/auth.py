@@ -119,7 +119,7 @@ def yo():
     with transaccion() as conexion:  # TODO 2
         # TODO 3: password_hash NO se pide, así es imposible devolverlo por error
         fila = conexion.execute(
-            "SELECT id, email, nombre, frecuencia, capacidad FROM usuarios WHERE id = ?",
+            "SELECT id, email, nombre, frecuencia, capacidad, disponible FROM usuarios WHERE id = ?",
             (g.usuario_id,),  # tupla de un elemento: la coma es obligatoria
         ).fetchone()
     return jsonify(dict(fila)), 200  # TODO 4: sqlite3.Row → dict → JSON
@@ -137,19 +137,21 @@ def logout():
 @bp.patch("/api/yo")
 @requiere_login
 def editar_preferencias():
-    """Cambia la frecuencia y/o la capacidad del usuario. Solo los campos que vengan."""
+    """Cambia la frecuencia, la capacidad y/o el disponible del usuario. Solo los campos que vengan."""
     datos = leer_json()
-    no_permitidos = set(datos) - {"frecuencia", "capacidad"}
+    no_permitidos = set(datos) - {"frecuencia", "capacidad", "disponible"}
     if no_permitidos:
         raise OperacionInvalida(f"No se pueden editar: {', '.join(sorted(no_permitidos))}")
     if not datos:
-        raise OperacionInvalida("Envía 'frecuencia' y/o 'capacidad'")
+        raise OperacionInvalida("Envía 'frecuencia', 'capacidad' y/o 'disponible'")
 
     cambios = {}
     if "frecuencia" in datos:
         cambios["frecuencia"] = leer_opcion(datos, "frecuencia", ("semanal", "mensual"))
     if "capacidad" in datos:  # null = "todavía no lo sé"
         cambios["capacidad"] = leer_entero(datos, "capacidad", minimo=0, obligatorio=False)
+    if "disponible" in datos:
+        cambios["disponible"] = leer_entero(datos, "disponible", minimo=0, maximo=10**12)
 
     with transaccion() as conexion:
         asignaciones = ", ".join(f"{columna} = ?" for columna in cambios)
@@ -158,7 +160,7 @@ def editar_preferencias():
             (*cambios.values(), g.usuario_id),
         )
         fila = conexion.execute(
-            "SELECT id, email, nombre, frecuencia, capacidad FROM usuarios WHERE id = ?",
+            "SELECT id, email, nombre, frecuencia, capacidad, disponible FROM usuarios WHERE id = ?",
             (g.usuario_id,),
         ).fetchone()
     return jsonify(dict(fila)), 200

@@ -16,7 +16,7 @@ from dataclasses import replace
 from flask import Blueprint, g, jsonify
 
 from backend.db import transaccion
-from backend.excepciones import OperacionInvalida
+from backend.excepciones import Conflicto, OperacionInvalida
 from backend.fechas import hoy, inicio_periodo
 from backend.modelos import Aporte
 from backend.permisos import cargar_espacio, cargar_objetivos_activos
@@ -57,6 +57,20 @@ def _propositos(objetivos, frecuencia: str):
     return [proposito_desde_objetivo(o, desde) for o in objetivos], desde
 
 
+def _sobrante_usado(conexion, espacio_id: int, desde) -> dict | None:
+    """Si el sobrante de este período ya se usó: cuánto y a dónde (None si no)."""
+    fila = conexion.execute(
+        "SELECT s.monto, s.objetivo_id, o.nombre FROM sobrantes s "
+        "LEFT JOIN objetivos o ON o.id = s.objetivo_id "
+        "WHERE s.espacio_id = ? AND s.periodo_inicio = ?",
+        (espacio_id, desde.isoformat()),
+    ).fetchone()
+    if fila is None:
+        return None
+    return {"monto": fila["monto"], "objetivo_id": fila["objetivo_id"],
+            "destino": fila["nombre"] or "disponible"}
+
+
 def _armar(propositos, capacidad, frecuencia, desde, integrantes: int) -> dict:
     """El plan listo para JSON, con la parte que le toca a cada integrante."""
     plan = plan_completo(propositos, capacidad, frecuencia, desde)
@@ -74,8 +88,10 @@ def ver_plan(espacio_id: int):
     """El plan con los datos guardados: capacidad, frecuencia y prioridades actuales."""
     with transaccion() as conexion:
         datos = _cargar(conexion, espacio_id)
-    propositos, desde = _propositos(datos["objetivos"], datos["frecuencia"])
+        propositos, desde = _propositos(datos["objetivos"], datos["frecuencia"])
+        usado = _sobrante_usado(conexion, espacio_id, desde)
     plan = _armar(propositos, datos["capacidad"], datos["frecuencia"], desde, datos["integrantes"])
+    plan["sobrante_usado"] = usado
     return jsonify(plan), 200
 
 
@@ -232,5 +248,70 @@ def registrar_ahorrado(espacio_id: int):
     # El plan nuevo ya considera estos aportes como "aportado este período"
     nuevos, desde = _propositos(base["objetivos"], base["frecuencia"])
     plan = _armar(nuevos, base["capacidad"], base["frecuencia"], desde, base["integrantes"])
+    with transaccion() as conexion:
+        plan["sobrante_usado"] = _sobrante_usado(conexion, espacio_id, desde)
     return jsonify({"registrados": registrados, "total": sum(montos.values()),
                     "sobrante": sobrante, "plan": plan}), 201
+
+
+@bp.post("/api/espacios/<int:espacio_id>/plan/sobrante")
+@requiere_login
+def usar_sobrante(espacio_id: int):
+    """Lo que sobró este período, ya apartado todo lo del plan, se va a un lugar:
+
+        {"destino": "disponible"}   ← se suma a la plata libre de la persona
+        {"destino": 7}              ← a un ahorro sin fecha ("porque sí"); si le falta
+                                      menos que el sobrante, el resto va al disponible
+    Solo una vez por período. Solo en el espacio personal (el disponible es de la persona).
+    """
+    datos = leer_json()
+    destino = datos.get("destino")
+
+    with transaccion(inmediata=True) as conexion:
+        base = _cargar(conexion, espacio_id)
+        espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
+        if espacio["tipo"] != "individual":
+            raise OperacionInvalida("El sobrante se usa solo en tu espacio personal")
+        propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
+        if _sobrante_usado(conexion, espacio_id, desde):
+            raise Conflicto("El sobrante de este período ya se usó")
+        actual = next(planificar(propositos, base["capacidad"], base["frecuencia"], desde), None)
+        if base["capacidad"] is None:
+            raise OperacionInvalida("Primero indica cuánto puedes apartar por período")
+        if actual is not None and any(actual.pendiente(i) for i in actual.pedido):
+            raise OperacionInvalida("Primero aparta lo que pide el plan (botón 💰 Ahorrado)")
+        sobrante = actual.sobrante if actual is not None else base["capacidad"]
+        if not sobrante:
+            raise OperacionInvalida("Este período no sobró nada")
+
+        al_objetivo, objetivo = 0, None
+        if destino != "disponible":
+            if isinstance(destino, bool) or not isinstance(destino, int):
+                raise OperacionInvalida("'destino' debe ser \"disponible\" o el id de un ahorro sin fecha")
+            objetivo = next((o for o in base["objetivos"] if o.id == destino), None)
+            if objetivo is None or objetivo.tipo != "ahorro" or objetivo.fecha_limite is not None:
+                raise OperacionInvalida("El sobrante solo puede ir a un ahorro sin fecha de este espacio")
+            al_objetivo = min(sobrante, objetivo.falta)
+            if al_objetivo == 0:
+                raise OperacionInvalida(f"«{objetivo.nombre}» ya está completo")
+            descripcion = f"Sobrante de {MESES[desde.month - 1]}" if base["frecuencia"] == "mensual" \
+                else f"Sobrante de la semana del {desde.day}/{desde.month}"
+            objetivo.agregar(Aporte(None, objetivo.id, g.usuario_id, al_objetivo, hoy().isoformat(), descripcion))
+            conexion.execute(
+                "INSERT INTO movimientos (objetivo_id, usuario_id, tipo, monto, fecha, descripcion) "
+                "VALUES (?, ?, 'aporte', ?, ?, ?)",
+                (objetivo.id, g.usuario_id, al_objetivo, hoy().isoformat(), descripcion),
+            )
+        al_disponible = sobrante - al_objetivo
+        if al_disponible:
+            conexion.execute("UPDATE usuarios SET disponible = disponible + ? WHERE id = ?",
+                             (al_disponible, g.usuario_id))
+        conexion.execute(
+            "INSERT INTO sobrantes (espacio_id, periodo_inicio, monto, objetivo_id, usuario_id) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (espacio_id, desde.isoformat(), sobrante, objetivo.id if al_objetivo else None, g.usuario_id),
+        )
+        disponible = conexion.execute("SELECT disponible FROM usuarios WHERE id = ?",
+                                      (g.usuario_id,)).fetchone()[0]
+    return jsonify({"sobrante": sobrante, "al_objetivo": al_objetivo, "al_disponible": al_disponible,
+                    "disponible": disponible}), 201

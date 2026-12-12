@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
     frecuencia    TEXT    NOT NULL DEFAULT 'mensual'
                   CHECK (frecuencia IN ('semanal', 'mensual')),
     capacidad     INTEGER CHECK (capacidad >= 0),  -- por período; NULL = aún no la define
+    -- Plata libre que tiene la persona (la escribe ella; también recibe lo que sobra del mes)
+    disponible    INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0),
     creado_en     TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -128,6 +130,20 @@ CREATE TABLE IF NOT EXISTS gastos (
     descripcion TEXT,
     creado_en   TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Lo que sobró de un período (capacidad − lo que repartió el plan) y a dónde se fue:
+-- a un ahorro sin fecha (objetivo_id) o al disponible de la persona (objetivo_id NULL).
+-- UNIQUE: el sobrante de un período se usa una sola vez.
+CREATE TABLE IF NOT EXISTS sobrantes (
+    id             INTEGER PRIMARY KEY,
+    espacio_id     INTEGER NOT NULL REFERENCES espacios(id),
+    periodo_inicio TEXT    NOT NULL,
+    monto          INTEGER NOT NULL CHECK (monto > 0),
+    objetivo_id    INTEGER REFERENCES objetivos(id),
+    usuario_id     INTEGER NOT NULL REFERENCES usuarios(id),
+    creado_en      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (espacio_id, periodo_inicio)
+);
 """
 
 # Columnas agregadas DESPUÉS de crear la base de datos. CREATE TABLE IF NOT EXISTS
@@ -138,6 +154,7 @@ COLUMNAS_NUEVAS = [
     ("espacios", "frecuencia",
      "TEXT NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))"),
     ("objetivos", "aporte_periodo", "INTEGER CHECK (aporte_periodo > 0)"),
+    ("usuarios", "disponible", "INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0)"),
 ]
 
 
