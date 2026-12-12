@@ -41,6 +41,22 @@ def rango_periodo(periodo: dict) -> str:
     return f"Del {fecha_corta(periodo['inicio'])} al {fecha_corta(ultimo.isoformat())}"
 
 
+def cuotas_desde_precio(precio: int, *, cantidad: int | None = None,
+                        cuota: int | None = None) -> tuple[int, int]:
+    """Arma (monto_cuota, cantidad) a partir del precio total.
+
+    - Con la cantidad: cuota = precio / cantidad, redondeado hacia arriba.
+    - Con la cuota: cantidad = cuántas cuotas hacen falta para cubrir el precio.
+      Después se reparte el precio en esa cantidad, para que la última cuota no
+      cobre de más (100.000 en cuotas de 30.000 → 4 cuotas de 25.000).
+    Las cuotas son todas iguales, así que el total puede pasarse del precio por
+    unos pocos pesos (menos que la cantidad de cuotas).
+    """
+    if cantidad is None:
+        cantidad = -(-precio // cuota)       # división hacia arriba, sin importar math
+    return -(-precio // cantidad), cantidad
+
+
 def avisar(mensaje: str) -> None:
     """Guarda un mensaje para mostrarlo DESPUÉS del st.rerun() (si no, se perdería)."""
     st.session_state["aviso"] = mensaje

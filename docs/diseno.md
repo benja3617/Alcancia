@@ -65,11 +65,14 @@ mi_proyecto/
 │   ├── api.py             ← el ÚNICO lugar que usa requests: token, URL y errores
 │   ├── comun.py           ← formato de dinero, colores, estilo de los gráficos
 │   ├── estilos.css
-│   └── paginas/           ← ingreso, inicio, propositos, plan, estadisticas,
-│                             presupuestos, espacios, cuenta
+│   ├── paginas/           ← las 4 del menú: inicio, propositos, analisis, cuenta
+│   │                         (+ ingreso, sin sesión)
+│   └── secciones/         ← piezas que las páginas combinan, cada una con mostrar() o
+│                             funciones: plan (capacidad, mes a mes, simulador),
+│                             estadisticas, presupuestos, espacios, perfil
 ├── .streamlit/config.toml ← tema (colores) de Streamlit
 ├── wsgi.py                ← entrada del backend al publicarlo
-├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos
+├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos, _ahorrado
 └── docs/                  ← diseno.md y publicar.md
 ```
 

@@ -48,7 +48,7 @@ Las pruebas usan una base de datos temporal: nunca tocan tus datos.
 ```
 mi_proyecto/
 ├── app.py              ← entrada del frontend (login + navegación)
-├── frontend/           ← Streamlit: api.py (habla con Flask), comun.py, paginas/
+├── frontend/           ← Streamlit: api.py (habla con Flask), comun.py, paginas/ (menú), secciones/
 ├── backend/            ← Flask: servidor, base de datos, modelos, planificador, rutas/
 ├── tests/              ← pruebas de cada etapa
 └── docs/               ← diseno.md (cómo funciona) y publicar.md (cómo subirlo a internet)

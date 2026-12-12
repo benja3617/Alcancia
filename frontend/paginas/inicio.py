@@ -1,9 +1,10 @@
-"""Resumen: cuánto llevas, qué apartar este período y cómo va cada propósito."""
+"""Inicio: cómo va cada propósito, qué apartar este período, la capacidad y el simulador."""
 
 import streamlit as st
 
 from frontend import api
 from frontend.comun import FRECUENCIA, avisar, dinero, espacio_actual, fecha_corta, rango_periodo
+from frontend.secciones import plan as secciones_plan
 
 espacio = espacio_actual()
 st.title(f"🏠 {espacio['nombre']}")
@@ -19,6 +20,8 @@ if not objetivos:
     st.info("Todavía no tienes propósitos. Crea el primero: un viaje, algo que quieras "
             "comprarte, una deuda que pagar en cuotas… o porque sí.", icon="🎯")
     st.page_link("frontend/paginas/propositos.py", label="Crear mi primer propósito", icon="➕")
+    with st.container(border=True):
+        secciones_plan.capacidad(espacio, plan)
     st.stop()
 
 unidad = FRECUENCIA[plan["frecuencia"]]
@@ -97,15 +100,17 @@ def enviar(cuerpo: dict) -> None:
 # ---------------- Cifras principales ----------------
 juntado = sum(o["saldo"] for o in objetivos)
 meta = sum(o["monto_meta"] for o in objetivos)
+estimadas = [r["fecha_estimada"] for r in plan["resumen"]]
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Llevas juntado", dinero(juntado), border=True)
 c2.metric("Te falta", dinero(meta - juntado), border=True)
 c3.metric(f"Falta apartar este {unidad}", dinero(primero["total_pendiente"]) if primero else dinero(0),
           border=True, help=f"Lo que el plan reparte este {unidad}, menos lo que ya aportaste desde el "
                             f"comienzo del {unidad}.")
-atrasados = [r for r in plan["resumen"] if r["cumple_plazo"] is False]
-c4.metric("Propósitos atrasados", len(atrasados), border=True)
+c4.metric("Todo listo en", fecha_corta(max(estimadas)) if estimadas and all(estimadas) else "No alcanza",
+          border=True, help="Cuándo se completaría el último propósito, siguiendo el plan.")
 
+atrasados = [r for r in plan["resumen"] if r["cumple_plazo"] is False]
 if plan["capacidad"] is None:
     st.warning(f"Aún no dices cuánto puedes apartar por {unidad}. El plan muestra lo que "
                f"**haría falta**: {dinero(plan['necesario_primer_periodo'])} este {unidad}.", icon="💡")
@@ -113,12 +118,41 @@ elif plan["alcanza"] is False:
     st.warning(f"Para tener todo al día este {unidad} harían falta "
                f"{dinero(plan['necesario_primer_periodo'])} y hay {dinero(plan['capacidad'])}. "
                "Se reparte según las prioridades.", icon="⚖️")
+if atrasados:
+    st.error(f"{len(atrasados)} propósito(s) no llegan a su fecha: "
+             + ", ".join(r["nombre"] for r in atrasados) + ".", icon="⚠️")
+if plan["llega_al_horizonte"]:
+    st.error("Con esta capacidad hay propósitos que no se completan en 10 años.", icon="⛔")
 
-izquierda, derecha = st.columns([1.1, 1], gap="large")
+# ---------------- Cómo va cada propósito (lo primero que se ve) ----------------
+st.subheader("Tus propósitos")
+resumen = {r["id"]: r for r in plan["resumen"]}
+columnas = st.columns(2, gap="medium")
+for i, o in enumerate(objetivos):
+    r = resumen.get(o["id"], {})
+    with columnas[i % 2], st.container(border=True):
+        st.markdown(f"{o['icono'] or '🎯'} **{o['nombre']}** · prioridad {o['prioridad']}")
+        st.progress(o["porcentaje"] / 100,
+                    text=f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])} ({o['porcentaje']}%)")
+        if r.get("cumple_plazo") is True:
+            st.caption(f"✅ Llega a tiempo · estimado {fecha_corta(r['fecha_estimada'])}")
+        elif r.get("cumple_plazo") is False:
+            estimado = fecha_corta(r["fecha_estimada"]) if r.get("fecha_estimada") else "no alcanza"
+            st.caption(f"⚠️ Atrasado · límite {fecha_corta(r['fecha_limite'])}, estimado {estimado}")
+        elif r.get("fecha_estimada") and o["aporte_periodo"]:
+            st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad} · "
+                       f"estimado {fecha_corta(r['fecha_estimada'])}")
+        elif r.get("fecha_estimada"):
+            st.caption(f"Sin fecha límite · estimado {fecha_corta(r['fecha_estimada'])}")
+        elif o["aporte_periodo"]:
+            st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad}")
+        else:
+            st.caption("Sin fecha límite · recibe lo que sobre")
 
 # ---------------- Qué hacer este período ----------------
+st.subheader(f"Este {unidad}")
+izquierda, derecha = st.columns([1.6, 1], gap="large")
 with izquierda:
-    st.subheader(f"Este {unidad}")
     if primero is None:
         st.success("¡Todo está completo! 🎉")
     else:
@@ -150,33 +184,18 @@ with izquierda:
                 st.error(aviso, icon="📅")
 
         if primero["total_pendiente"] > 0:
-            if st.button(f"💰 Ahorrado", type="primary", width="stretch",
+            if st.button("💰 Ahorrado", type="primary", width="stretch",
                          help="Registra de una vez lo que apartaste este " + unidad):
                 ahorrado(primero)
         else:
             st.success(f"Este {unidad} ya está cumplido. ¡Bien! 🎉", icon="✅")
 
-# ---------------- Cómo va cada propósito ----------------
-with derecha:
-    st.subheader("Tus propósitos")
-    resumen = {r["id"]: r for r in plan["resumen"]}
-    for o in objetivos:
-        r = resumen.get(o["id"], {})
-        with st.container(border=True):
-            st.markdown(f"{o['icono'] or '🎯'} **{o['nombre']}** · prioridad {o['prioridad']}")
-            st.progress(o["porcentaje"] / 100,
-                        text=f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])} ({o['porcentaje']}%)")
-            if r.get("cumple_plazo") is True:
-                st.caption(f"✅ Llega a tiempo · estimado {fecha_corta(r['fecha_estimada'])}")
-            elif r.get("cumple_plazo") is False:
-                estimado = fecha_corta(r["fecha_estimada"]) if r.get("fecha_estimada") else "no alcanza"
-                st.caption(f"⚠️ Atrasado · límite {fecha_corta(r['fecha_limite'])}, estimado {estimado}")
-            elif r.get("fecha_estimada") and o["aporte_periodo"]:
-                st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad} · "
-                           f"estimado {fecha_corta(r['fecha_estimada'])}")
-            elif r.get("fecha_estimada"):
-                st.caption(f"Sin fecha límite · estimado {fecha_corta(r['fecha_estimada'])}")
-            elif o["aporte_periodo"]:
-                st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad}")
-            else:
-                st.caption("Sin fecha límite · recibe lo que sobre")
+with derecha, st.container(border=True):
+    secciones_plan.capacidad(espacio, plan)
+
+# ---------------- Lo de más detalle, cerrado por defecto ----------------
+if plan["periodos"]:
+    with st.expander(f"📅 Ver el plan {unidad} a {unidad}"):
+        secciones_plan.mes_a_mes(espacio, plan, objetivos)
+with st.expander("🧪 Simulador: ¿y si…?"):
+    secciones_plan.simulador(espacio, plan, objetivos)

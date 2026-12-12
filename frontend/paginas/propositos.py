@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from frontend import api
-from frontend.comun import TIPO_MOVIMIENTO, avisar, dinero, espacio_actual, fecha_corta
+from frontend.comun import TIPO_MOVIMIENTO, avisar, cuotas_desde_precio, dinero, espacio_actual, fecha_corta
 
 espacio = espacio_actual()
 st.title("🎯 Propósitos")
@@ -37,6 +37,45 @@ def campo_aporte_periodo(actual: int | None, clave: str) -> int | None:
                                value=actual or 20000, step=5000, key=f"monto_fijo{clave}"))
 
 
+# ---------------- Cuotas ----------------
+SABES = {
+    "cantidad": "Precio y cuántas cuotas",
+    "cuota": "Precio y cuánto pago por cuota",
+    "ambos": "Cuota y cantidad",
+}
+
+
+def campos_cuotas() -> dict:
+    """Pide lo que la persona sabe y calcula lo que falta: la cuota o la cantidad."""
+    sabe = st.radio("¿Qué datos tienes?", list(SABES), format_func=SABES.get, horizontal=True)
+    c1, c2 = st.columns(2)
+    if sabe == "ambos":
+        cuota = c1.number_input("Monto de cada cuota", min_value=1, value=20000, step=1000)
+        cantidad = c2.number_input("Cantidad de cuotas", min_value=1, max_value=600, value=6)
+        st.caption(f"Total a pagar: **{dinero(cuota * cantidad)}**")
+        return {"monto_cuota": cuota, "cantidad_cuotas": cantidad}
+
+    precio = c1.number_input("Precio total", min_value=1, value=120000, step=10000)
+    if sabe == "cantidad":
+        pedida = c2.number_input("Cantidad de cuotas", min_value=1, max_value=600, value=6)
+        cuota, cantidad = cuotas_desde_precio(precio, cantidad=pedida)
+    else:
+        pedida = c2.number_input("¿Cuánto quieres pagar por cuota?", min_value=1, value=20000, step=1000)
+        cuota, cantidad = cuotas_desde_precio(precio, cuota=pedida)
+
+    if cantidad > 600:
+        st.error("Eso daría más de 600 cuotas: sube el monto de cada cuota.")
+        st.stop()
+    resultado = f"📅 **{cantidad} cuota{'s' if cantidad != 1 else ''} de {dinero(cuota)}**"
+    if sabe == "cuota" and cuota != pedida:
+        resultado += f" (bajamos la cuota de {dinero(pedida)} para que todas sean iguales y calcen con el precio)"
+    st.info(resultado)
+    if cuota * cantidad != precio:
+        st.caption(f"Total a pagar: **{dinero(cuota * cantidad)}** ({dinero(cuota * cantidad - precio)} más "
+                   "que el precio, por redondear las cuotas a pesos enteros).")
+    return {"monto_cuota": cuota, "cantidad_cuotas": cantidad}
+
+
 # ---------------- Crear ----------------
 @st.dialog("Nuevo propósito", width="medium")
 def nuevo_proposito():
@@ -62,15 +101,11 @@ def nuevo_proposito():
                 datos["aporte_periodo"] = monto_fijo
         datos["monto_inicial"] = st.number_input("¿Ya tienes algo juntado?", min_value=0, value=0, step=10000)
     else:
-        c1, c2 = st.columns(2)
-        datos["monto_cuota"] = c1.number_input("Monto de cada cuota", min_value=1, value=20000, step=1000)
-        datos["cantidad_cuotas"] = c2.number_input("Cantidad de cuotas", min_value=1, max_value=600, value=6)
+        datos.update(campos_cuotas())
         c3, c4 = st.columns(2)
         datos["fecha_primera_cuota"] = c3.date_input("Primera cuota", value=date.today() + timedelta(days=30),
                                                      format="DD/MM/YYYY").isoformat()
         datos["frecuencia_cuota"] = c4.selectbox("Cada cuánto", ["mensual", "semanal"])
-        total = datos["monto_cuota"] * datos["cantidad_cuotas"]
-        st.caption(f"Total a pagar: **{dinero(total)}**")
         datos["monto_inicial"] = st.number_input("¿Ya pagaste o apartaste algo?", min_value=0, value=0, step=1000)
 
     if st.button("Crear", type="primary", width="stretch"):

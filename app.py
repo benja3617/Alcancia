@@ -58,19 +58,10 @@ def elegir_espacio() -> None:
 
 elegir_espacio()
 
-paginas = {
-    "Mis ahorros": [
-        st.Page("frontend/paginas/inicio.py", title="Resumen", icon="🏠", default=True),
-        st.Page("frontend/paginas/propositos.py", title="Propósitos", icon="🎯"),
-        st.Page("frontend/paginas/plan.py", title="Plan y simulador", icon="🗓️"),
-    ],
-    "Análisis": [
-        st.Page("frontend/paginas/estadisticas.py", title="Estadísticas", icon="📊"),
-        st.Page("frontend/paginas/presupuestos.py", title="Presupuestos", icon="🧾"),
-    ],
-    "Cuenta": [
-        st.Page("frontend/paginas/espacios.py", title="Espacios compartidos", icon="👥"),
-        st.Page("frontend/paginas/cuenta.py", title="Mi cuenta", icon="⚙️"),
-    ],
-}
+paginas = [
+    st.Page("frontend/paginas/inicio.py", title="Inicio", icon="🏠", default=True),
+    st.Page("frontend/paginas/propositos.py", title="Propósitos", icon="🎯"),
+    st.Page("frontend/paginas/analisis.py", title="Análisis", icon="📊"),
+    st.Page("frontend/paginas/cuenta.py", title="Cuenta", icon="⚙️"),
+]
 st.navigation(paginas).run()
