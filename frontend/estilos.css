@@ -1,0 +1,10 @@
+/* Pequeños ajustes visuales sobre el tema de Streamlit */
+.block-container { padding-top: 2.2rem; max-width: 1200px; }
+.monto { text-align: right; font-weight: 600; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.prioridad {
+  width: 2rem; height: 2rem; border-radius: 50%; margin: 0 auto .2rem auto;
+  display: flex; align-items: center; justify-content: center;
+  background: #e8f1fc; color: #1757ac; font-weight: 700;
+}
+[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
+h4 { margin-bottom: 0 !important; padding-bottom: 0 !important; }

@@ -23,6 +23,18 @@ class NoEncontrado(ErrorApp):
     codigo_http = 404
 
 
+class Prohibido(ErrorApp):
+    """Eres miembro, pero esta acción solo la puede hacer el dueño del espacio."""
+
+    codigo_http = 403
+
+
+class Conflicto(ErrorApp):
+    """La operación choca con algo que ya existe (ej. un integrante que ya está)."""
+
+    codigo_http = 409
+
+
 class SaldoInsuficiente(ErrorApp):
     """Se lanza cuando un movimiento dejaría el saldo de un objetivo en negativo."""
 

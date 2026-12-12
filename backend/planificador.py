@@ -333,7 +333,9 @@ def plan_completo(propositos: list[PropositoPlan], capacidad: int | None, frecue
     plan = list(planificar(propositos, capacidad, frecuencia, desde))
     resumen = resumir(propositos, plan, desde)
     nombres = {p.id: p.nombre for p in propositos}
-    necesario = sum(plan[0].pedido.values()) if plan else 0
+    # Solo cuentan los que tienen plazo: un ahorro sin fecha no tiene un "estar al día"
+    con_plazo = {p.id for p in propositos if p.tiene_plazo}
+    necesario = sum(m for id_, m in plan[0].pedido.items() if id_ in con_plazo) if plan else 0
     pendientes = [p for p in propositos if p.saldo < p.monto_meta]
 
     return {

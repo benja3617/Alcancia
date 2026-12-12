@@ -14,7 +14,7 @@ from flask import Blueprint, g, jsonify
 from backend.db import transaccion
 from backend.excepciones import OperacionInvalida
 from backend.fechas import hoy
-from backend.permisos import cargar_objetivos_activos
+from backend.permisos import cargar_espacio, cargar_objetivos_activos
 from backend.planificador import plan_completo, proposito_desde_objetivo
 from backend.seguridad import requiere_login
 from backend.validaciones import leer_entero, leer_fecha, leer_json, leer_opcion
@@ -23,14 +23,22 @@ bp = Blueprint("plan", __name__)
 
 
 def _datos_base(espacio_id: int):
-    """Propósitos activos (como PropositoPlan) + capacidad y frecuencia del usuario."""
+    """Propósitos activos (como PropositoPlan) + capacidad y frecuencia.
+
+    - Espacio individual: las preferencias de la persona (PATCH /api/yo).
+    - Espacio compartido: las del grupo, guardadas en el espacio (PATCH /api/espacios/<id>).
+    """
     with transaccion() as conexion:
+        espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
         objetivos = cargar_objetivos_activos(conexion, g.usuario_id, espacio_id)
-        usuario = conexion.execute(
-            "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
-        ).fetchone()
+        if espacio["tipo"] == "compartido":
+            origen = espacio
+        else:
+            origen = conexion.execute(
+                "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
+            ).fetchone()
     propositos = [proposito_desde_objetivo(o) for o in objetivos]
-    return propositos, usuario["capacidad"], usuario["frecuencia"]
+    return propositos, origen["capacidad"], origen["frecuencia"]
 
 
 @bp.get("/api/espacios/<int:espacio_id>/plan")

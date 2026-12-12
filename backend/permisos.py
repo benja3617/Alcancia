@@ -12,7 +12,7 @@ usando solo el id que llegó en la URL.
 
 import sqlite3
 
-from backend.excepciones import NoEncontrado
+from backend.excepciones import NoEncontrado, Prohibido
 from backend.modelos import Objetivo, movimiento_desde_fila, objetivo_desde_fila
 
 
@@ -76,3 +76,9 @@ def cargar_objetivos_activos(conexion: sqlite3.Connection, usuario_id: int,
         objetivo.movimientos = por_objetivo.get(objetivo.id, [])
         objetivos.append(objetivo)
     return objetivos
+
+
+def exigir_dueno(espacio: sqlite3.Row) -> None:
+    """Para acciones que solo puede hacer el dueño (la fila viene de cargar_espacio)."""
+    if espacio["rol"] != "dueno":
+        raise Prohibido("Solo el dueño del espacio puede hacer esto")

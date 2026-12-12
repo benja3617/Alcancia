@@ -50,21 +50,30 @@ mi_proyecto/
 │   ├── servidor.py        ← crea la app, registra Blueprints y manejadores de error
 │   ├── db.py              ← esquema SQL, conexión y transaccion(inmediata=...)
 │   ├── modelos.py         ← Movimiento → Aporte/Retiro/Correccion; Objetivo → Ahorro/Pago
-│   ├── excepciones.py     ← ErrorApp → OperacionInvalida (400), NoEncontrado (404), SaldoInsuficiente (400)
-│   ├── permisos.py        ← cargar_espacio / cargar_objetivo: LA regla de permisos
+│   ├── excepciones.py     ← ErrorApp → OperacionInvalida (400), Prohibido (403), NoEncontrado (404),
+│   │                         Conflicto (409), SaldoInsuficiente (400)
+│   ├── permisos.py        ← cargar_espacio / cargar_objetivo / exigir_dueno: LA regla de permisos
 │   ├── validaciones.py    ← leer_entero, leer_texto, leer_fecha, leer_opcion
 │   ├── seguridad.py       ← hash de contraseñas, tokens, @requiere_login
 │   ├── fechas.py          ← hoy(), sumar_meses, sumar_periodos
 │   ├── categorias.py      ← lee categorias.json
 │   ├── categorias.json    ← lista fija de categorías
 │   ├── planificador.py    ← el planificador por prioridad (funciones puras)
-│   └── rutas/             ← Blueprints: auth.py, espacios.py, objetivos.py, plan.py
-├── frontend/              ← (etapa 6) Streamlit
-├── tests/                 ← probar_modelos, probar_auth, probar_objetivos, probar_planificador
-└── docs/
+│   └── rutas/             ← Blueprints: auth, espacios, objetivos, plan, presupuestos
+├── app.py                 ← entrada de Streamlit: login, elegir espacio, navegación
+├── frontend/
+│   ├── api.py             ← el ÚNICO lugar que usa requests: token, URL y errores
+│   ├── comun.py           ← formato de dinero, colores, estilo de los gráficos
+│   ├── estilos.css
+│   └── paginas/           ← ingreso, inicio, propositos, plan, estadisticas,
+│                             presupuestos, espacios, cuenta
+├── .streamlit/config.toml ← tema (colores) de Streamlit
+├── wsgi.py                ← entrada del backend al publicarlo
+├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos
+└── docs/                  ← diseno.md y publicar.md
 ```
 
-### API (etapa 4)
+### API
 
 | Método | Ruta | Qué hace |
 |---|---|---|
@@ -72,13 +81,21 @@ mi_proyecto/
 | POST | `/api/login` · `/api/logout` | iniciar / cerrar sesión |
 | GET · PATCH | `/api/yo` | ver mis datos · cambiar frecuencia y capacidad |
 | GET | `/api/categorias` | lista de categorías (pública) |
-| GET | `/api/espacios` | mis espacios |
+| GET · POST | `/api/espacios` | mis espacios · crear uno compartido |
+| GET · PATCH | `/api/espacios/<id>` | detalle con integrantes · renombrar, capacidad del grupo (dueño) |
+| POST | `/api/espacios/<id>/miembros` | agregar integrante por email (dueño) |
+| DELETE | `/api/espacios/<id>/miembros/<uid>` | sacar a alguien (dueño) o salirse |
+| GET | `/api/espacios/<id>/movimientos` | todos los movimientos, para las estadísticas |
 | GET · POST | `/api/espacios/<id>/objetivos` | listar · crear propósito (ahorro o pago) |
 | PUT | `/api/espacios/<id>/prioridades` | reordenar `{"orden": [ids]}` |
 | GET · PATCH | `/api/objetivos/<id>` | detalle con movimientos · editar / completar / archivar |
 | POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
+| GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
+| PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
+| POST | `/api/presupuesto/<item_id>/gastos` | registrar un gasto |
+| DELETE | `/api/gastos/<id>` | borrar un gasto (solo quien lo registró) |
 
 Todas las rutas (salvo registro, login y categorías) exigen
 `Authorization: Bearer <token>`. Los errores siempre llegan como `{"error": "..."}`.
@@ -121,6 +138,14 @@ El cliente envía el token en `headers={"Authorization": "Bearer <token>"}`.
 | tipo | texto | `individual` o `compartido` |
 | creado_por | → usuarios.id | |
 | creado_en | fecha-hora | |
+| capacidad | entero | solo compartidos: cuánto aparta el grupo por período (opcional) |
+| frecuencia | texto | solo compartidos: `semanal` o `mensual` |
+
+Un espacio individual usa la capacidad y frecuencia de su dueño (tabla `usuarios`).
+
+**Quién puede qué**: cualquier miembro ve, crea propósitos, aporta y ordena
+prioridades. Solo el dueño renombra, cambia la capacidad del grupo y agrega o saca
+integrantes (si no, 403). Un integrante puede salirse; sus aportes se quedan.
 
 ### miembros  *(tabla puente usuarios ↔ espacios)*
 | campo | tipo | notas |
@@ -182,21 +207,19 @@ primer movimiento (tipo `aporte`).
 - `saldo = Σ aportes − Σ retiros + Σ correcciones`.
 - Un retiro o corrección no puede dejar el saldo en negativo.
 
-### plan_aportes  *(planificación por integrante)*
-| campo | tipo | notas |
-|---|---|---|
-| objetivo_id | → objetivos.id | clave primaria compuesta |
-| usuario_id | → usuarios.id | clave primaria compuesta |
-| monto | entero | cuánto se compromete a aportar |
-| frecuencia | texto | `semanal` o `mensual` |
+> **Cambio respecto al diseño original**: se pensó una tabla `plan_aportes` con el
+> compromiso de cada integrante. Se reemplazó por algo más simple: el espacio
+> compartido tiene **una capacidad del grupo** y el planificador funciona igual que
+> en un espacio personal. Lo que aportó cada persona se ve en las estadísticas
+> (cada movimiento guarda `usuario_id`).
 
 ### presupuesto_items
 | campo | tipo | notas |
 |---|---|---|
 | id | entero | |
 | objetivo_id | → objetivos.id | |
-| categoria | texto | transporte, alojamiento, comida… |
-| monto_planificado | entero | |
+| categoria | texto | nombre libre: transporte, alojamiento, comida… (único por objetivo) |
+| monto_planificado | entero | ≥ 0 |
 
 ### gastos
 | campo | tipo | notas |
@@ -204,9 +227,16 @@ primer movimiento (tipo `aporte`).
 | id | entero | |
 | item_id | → presupuesto_items.id | |
 | usuario_id | → usuarios.id | |
-| monto | entero | |
-| fecha | fecha | |
+| monto | entero | > 0 |
+| fecha | fecha | no futura |
 | descripcion | texto | opcional |
+
+A diferencia de los movimientos, un gasto **sí se puede borrar** (por quien lo
+registró): no mueve dinero de un propósito, solo compara lo planificado con lo real.
+
+**Migraciones**: `CREATE TABLE IF NOT EXISTS` no modifica tablas existentes, así que
+`db._migrar()` agrega con `ALTER TABLE` las columnas nuevas que falten
+(`COLUMNAS_NUEVAS`). Se ejecuta al iniciar el servidor y no borra datos.
 
 ---
 
@@ -255,8 +285,6 @@ cuando otro termina y libera dinero.
 ```
 sesiones >── usuarios ──< miembros >── espacios ──< objetivos ──< movimientos
                                                       │
-                                                      ├──< plan_aportes >── usuarios
-                                                      │
                                                       └──< presupuesto_items ──< gastos
 ```
 
@@ -264,7 +292,7 @@ sesiones >── usuarios ──< miembros >── espacios ──< objetivos �
 
 - Un usuario está en **muchos** espacios, y un espacio tiene **muchos** usuarios → `miembros`.
 - Un espacio tiene muchos objetivos. Un objetivo pertenece a un solo espacio.
-- Un objetivo tiene muchos movimientos, ítems de presupuesto y planes de aporte.
+- Un objetivo tiene muchos movimientos e ítems de presupuesto; un ítem tiene muchos gastos.
 
 ### Regla de permisos (la más importante)
 
@@ -285,9 +313,13 @@ Cada etapa termina con algo que funciona y se puede probar.
 5. **Planificador por prioridad y simulador** (Python puro + tests): el corazón de la app.
 6. **Frontend Streamlit conectado**: login, crear propósitos, ordenar prioridades, ver el plan, registrar movimientos.
 7. **Dashboard y estadísticas** con pandas y Plotly.
-8. **Espacios compartidos**: agregar integrante por email, aportes por persona, plan por integrante.
+8. **Espacios compartidos**: agregar integrante por email, aportes por persona, capacidad del grupo.
 9. **Presupuestos**: ítems por categoría, gastos reales, comparación.
-10. **Diseño y publicación**: estilos, PostgreSQL en la nube, desplegar backend y frontend.
+10. **Diseño y publicación**: estilos, y guía para publicar en PythonAnywhere (backend,
+    SQLite persistente) y Streamlit Community Cloud (frontend). Ver `docs/publicar.md`.
+
+**Estado**: etapas 1 a 9 terminadas y probadas. La 10 tiene el código listo; falta
+solo crear las cuentas y subirlo (pasos manuales en `docs/publicar.md`).
 
 ---
 
@@ -298,10 +330,10 @@ Cada etapa termina con algo que funciona y se puede probar.
 | 1–2 | Modularización, `pathlib`, anotaciones, git | Estructura del proyecto, ruta a la base de datos, tipos en funciones |
 | 3 | `namedtuple`, `defaultdict`, sets | Aportes por integrante, IDs de miembros |
 | 4 | Herencia, polimorfismo, clases abstractas, `@property`, decoradores, UML | `Movimiento` abstracto → `Aporte` / `Retiro` / `Correccion`; `saldo` como property; `@requiere_login` |
-| 5 | Excepciones personalizadas, iteradores, generadores | `SaldoInsuficiente`, `PermisoDenegado` → códigos HTTP |
-| 8 | Funciones puras, `map`/`filter`/`reduce`, generadores, `itertools` | Planificador por prioridad (generador de períodos), simulador, evolución del saldo con `accumulate` |
+| 5 | Excepciones personalizadas, iteradores, generadores | `SaldoInsuficiente`, `Prohibido`, `Conflicto` → códigos HTTP |
+| 8 | Funciones puras, generadores, `itertools` | Planificador por prioridad (generador infinito de períodos y motor con estado), simulador |
 | 9 | Race conditions, `Lock` | Retiros simultáneos en espacios compartidos |
 | 10 | JSON, HTTP, Flask, requests | Todo el servidor y la comunicación con Streamlit |
 | 11 | Bytes, encoding | Hash de contraseñas con `hashlib`, tokens con `secrets` |
 | 13–14 | Separación front-end / back-end | Streamlit muestra, Flask decide |
-| 15 | Regex, pandas | Validar emails, dashboard y estadísticas |
+| 15 | Regex, pandas | Validar emails; estadísticas con `groupby`, `cumsum` y `to_period` |

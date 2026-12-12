@@ -1,0 +1,14 @@
+# Configuración de Streamlit para este proyecto
+[theme]
+base = "light"
+primaryColor = "#257de0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f5f7fa"
+textColor = "#191919"
+font = "sans serif"
+
+[client]
+toolbarMode = "minimal"   # oculta el menú de desarrollador
+
+[browser]
+gatherUsageStats = false

@@ -10,7 +10,7 @@ from flask import Flask, jsonify, request
 
 from backend.db import crear_tablas
 from backend.excepciones import ErrorApp
-from backend.rutas import auth, espacios, objetivos, plan
+from backend.rutas import auth, espacios, objetivos, plan, presupuestos
 
 app = Flask(__name__)
 app.json.ensure_ascii = False  # que "sesión" se vea como "sesión" y no como "sesión"
@@ -21,6 +21,7 @@ app.register_blueprint(auth.bp)
 app.register_blueprint(espacios.bp)
 app.register_blueprint(objetivos.bp)
 app.register_blueprint(plan.bp)
+app.register_blueprint(presupuestos.bp)
 
 
 @app.errorhandler(ErrorApp)

@@ -147,6 +147,9 @@ def sin_fecha():
     comprobar("el viaje (con fecha) recibe primero lo que pide", primero.asignado.get(2), 100000)
     comprobar("el gusto (sin fecha) recibe lo que sobra", primero.asignado.get(1), 20000)
     comprobar("y no sobra nada", primero.sobrante, 0)
+    plan = plan_completo(propositos, 120000, "mensual", ENERO)
+    comprobar("'necesario' solo cuenta los que tienen plazo", plan["necesario_primer_periodo"], 100000)
+    comprobar("…así que la capacidad sí alcanza", plan["alcanza"], True)
 
     plan = plan_completo(propositos, None, "mensual", ENERO)
     comprobar("sin capacidad, un ahorro sin fecha no tiene ritmo: no se estima",

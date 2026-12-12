@@ -1,5 +1,6 @@
 """Conexión a la base de datos SQLite y creación de las tablas."""
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -7,7 +8,8 @@ from pathlib import Path
 
 # El archivo de la base de datos vive junto a este archivo: backend/ahorros.db
 # (Path(__file__) = la ruta de db.py; .parent = su carpeta. Semana 2: pathlib)
-RUTA_DB = Path(__file__).parent / "ahorros.db"
+# Al publicar se puede elegir otra ubicación con la variable de entorno AHORROS_DB
+RUTA_DB = Path(os.environ.get("AHORROS_DB", Path(__file__).parent / "ahorros.db"))
 
 
 ESQUEMA = """
@@ -35,7 +37,11 @@ CREATE TABLE IF NOT EXISTS espacios (
     nombre     TEXT    NOT NULL,
     tipo       TEXT    NOT NULL CHECK (tipo IN ('individual', 'compartido')),
     creado_por INTEGER NOT NULL REFERENCES usuarios(id),
-    creado_en  TEXT    NOT NULL DEFAULT (datetime('now'))
+    creado_en  TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- Solo espacios compartidos: cuánto puede apartar el GRUPO por período.
+    -- (Un espacio individual usa la capacidad y frecuencia de su dueño)
+    capacidad  INTEGER CHECK (capacidad >= 0),
+    frecuencia TEXT    NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))
 );
 
 CREATE TABLE IF NOT EXISTS miembros (
@@ -98,7 +104,37 @@ CREATE TABLE IF NOT EXISTS movimientos (
         OR (tipo = 'correccion' AND monto <> 0)
     )
 );
+
+-- Presupuesto de un propósito: en qué se piensa gastar el dinero (ej. un viaje)
+CREATE TABLE IF NOT EXISTS presupuesto_items (
+    id                INTEGER PRIMARY KEY,
+    objetivo_id       INTEGER NOT NULL REFERENCES objetivos(id),
+    categoria         TEXT    NOT NULL,      -- nombre libre: transporte, alojamiento...
+    monto_planificado INTEGER NOT NULL CHECK (monto_planificado >= 0),
+    creado_en         TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (objetivo_id, categoria)
+);
+
+-- Lo que realmente se gastó en cada ítem
+CREATE TABLE IF NOT EXISTS gastos (
+    id          INTEGER PRIMARY KEY,
+    item_id     INTEGER NOT NULL REFERENCES presupuesto_items(id),
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id),
+    monto       INTEGER NOT NULL CHECK (monto > 0),
+    fecha       TEXT    NOT NULL,
+    descripcion TEXT,
+    creado_en   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 """
+
+# Columnas agregadas DESPUÉS de crear la base de datos. CREATE TABLE IF NOT EXISTS
+# no cambia una tabla que ya existe, así que se agregan con ALTER TABLE.
+# (tabla, columna, definición)
+COLUMNAS_NUEVAS = [
+    ("espacios", "capacidad", "INTEGER CHECK (capacidad >= 0)"),
+    ("espacios", "frecuencia",
+     "TEXT NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))"),
+]
 
 
 def conectar() -> sqlite3.Connection:
@@ -140,6 +176,16 @@ def crear_tablas() -> None:
     """Crea las tablas que todavía no existan. Se puede llamar muchas veces."""
     with transaccion() as conexion:
         conexion.executescript(ESQUEMA)
+        _migrar(conexion)
+
+
+def _migrar(conexion: sqlite3.Connection) -> None:
+    """Agrega a una base de datos antigua las columnas que le falten (sin perder datos)."""
+    for tabla, columna, definicion in COLUMNAS_NUEVAS:
+        existentes = {fila["name"] for fila in conexion.execute(f"PRAGMA table_info({tabla})")}
+        if columna not in existentes:
+            # tabla/columna vienen de la lista fija de arriba, nunca del usuario
+            conexion.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {definicion}")
 
 
 if __name__ == "__main__":
