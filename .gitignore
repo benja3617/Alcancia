@@ -1,0 +1,13 @@
+# Entorno virtual (se recrea con requirements.txt)
+.venv/
+
+# Archivos que Python genera solo
+__pycache__/
+*.pyc
+
+# Base de datos local con tus datos personales
+*.db
+*.sqlite3
+
+# Secretos de Streamlit (claves, contraseñas)
+.streamlit/secrets.toml
