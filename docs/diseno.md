@@ -92,6 +92,7 @@ mi_proyecto/
 | POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
+| POST | `/api/espacios/<id>/plan/registrar` | botón "Ahorrado": `completo`, `prioridad` (con `monto`) o `manual` (con `montos`) |
 | GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
 | PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
 | POST | `/api/presupuesto/<item_id>/gastos` | registrar un gasto |
@@ -169,6 +170,7 @@ Un espacio individual tiene exactamente 1 miembro (el dueño).
 | icono | texto | un emoji o nombre de icono |
 | monto_meta | entero | en la unidad mínima de la moneda |
 | fecha_limite | fecha | ahorro: opcional · pago: fecha de la última cuota |
+| aporte_periodo | entero | opcional, solo ahorros sin fecha: cuánto apartarle por período |
 | prioridad | entero | 1 = lo más importante; la elige la persona |
 | monto_cuota | entero | solo pagos |
 | cantidad_cuotas | entero | solo pagos |
@@ -249,11 +251,19 @@ datos ni la hora. Por eso el simulador es la misma función con otros datos.
 fecha límite y, si es pago, el vencimiento de cada cuota), la `capacidad` y la
 `frecuencia` de la persona, y la fecha de inicio.
 
-**Decisiones**
-- Se reparte en **orden de prioridad**: cada uno recibe lo que pide o lo que quede.
-- Un ahorro **sin fecha** recibe solo **lo que sobra** después de los que tienen plazo.
+**Decisiones** (revisadas y confirmadas)
+- Se reparte en **orden de prioridad estricto**: cada uno recibe lo que pide o lo que quede.
+- Un ahorro **sin fecha** puede tener un **monto por período** (`aporte_periodo`) elegido
+  por la persona: con él compite por prioridad como los demás. Sin él, recibe solo
+  **lo que sobra**.
 - Lo que sobra en un período **queda libre**: se muestra, no se adelanta solo.
 - El dinero de un período se considera apartado **al comienzo** del período.
+- Los períodos son de **calendario**: del día 1 al fin de mes, o de lunes a domingo.
+  Lo que ya se aportó en el período actual se descuenta (el plan del mes no cambia
+  al aportar: solo baja lo **pendiente**). El monto inicial de un propósito no cuenta
+  como aporte del período.
+- En un espacio compartido, el total del período se divide en **partes iguales**
+  entre los integrantes (`por_persona`, redondeado hacia arriba).
 - Sin capacidad definida, cada uno recibe lo que pide: así se ve cuánto haría falta.
 
 **Cuánto pide cada propósito en un período**
@@ -273,6 +283,12 @@ completo, cuando un período no asigna nada (capacidad 0) o a los 10 años.
 - `resumen`: por propósito, fecha estimada en que se completa, si cumple su plazo
   y cuántos días de atraso.
 - `necesario_primer_periodo` y `alcanza`: cuánto haría falta para ir al día.
+
+**Botón "Ahorrado"** (`/plan/registrar`): guarda como aportes lo pendiente del período.
+- `completo`: se apartó todo lo que decía el plan.
+- `prioridad` + `monto`: no alcanzó; se cubre en el orden del plan y el resto queda pendiente.
+- `manual` + `montos`: la persona indica cuánto fue a cada propósito.
+Si no queda nada pendiente, responde 400: así no se registra dos veces.
 
 **Se recalcula siempre** desde los saldos reales: si un mes se aportó menos, los
 períodos siguientes piden más, y un propósito atrasado puede ponerse al día

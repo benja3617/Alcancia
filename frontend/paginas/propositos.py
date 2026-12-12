@@ -26,6 +26,17 @@ def nombre_categoria(id_: str) -> str:
     return f"{c['icono']} {c['nombre']}"
 
 
+def campo_aporte_periodo(actual: int | None, clave: str) -> int | None:
+    """Ahorro sin fecha: ¿cuánto quiere apartarle por período? (opcional)"""
+    elegir = st.toggle("Quiero apartarle un monto fijo", value=actual is not None, key=f"fijo{clave}",
+                       help="Con un monto fijo, compite por prioridad como los demás. "
+                            "Sin él, recibe solo lo que sobre después de los demás.")
+    if not elegir:
+        return None
+    return int(st.number_input("¿Cuánto por período (mes o semana)?", min_value=1,
+                               value=actual or 20000, step=5000, key=f"monto_fijo{clave}"))
+
+
 # ---------------- Crear ----------------
 @st.dialog("Nuevo propósito", width="medium")
 def nuevo_proposito():
@@ -45,6 +56,10 @@ def nuevo_proposito():
             limite = st.date_input("¿Para cuándo?", value=date.today() + timedelta(days=180),
                                    min_value=date.today() + timedelta(days=1), format="DD/MM/YYYY")
             datos["fecha_limite"] = limite.isoformat()
+        else:
+            monto_fijo = campo_aporte_periodo(None, "nuevo")
+            if monto_fijo:
+                datos["aporte_periodo"] = monto_fijo
         datos["monto_inicial"] = st.number_input("¿Ya tienes algo juntado?", min_value=0, value=0, step=10000)
     else:
         c1, c2 = st.columns(2)
@@ -117,11 +132,17 @@ def editar(objetivo: dict):
             actual = date.fromisoformat(objetivo["fecha_limite"]) if objetivo["fecha_limite"] else None
             limite = st.date_input("Fecha límite", value=actual or date.today() + timedelta(days=90),
                                    min_value=date.today() + timedelta(days=1), format="DD/MM/YYYY")
+        else:
+            fijo = campo_aporte_periodo(objetivo["aporte_periodo"], f"e{objetivo['id']}")
+            if fijo != objetivo["aporte_periodo"]:
+                cambios["aporte_periodo"] = fijo
         if meta != objetivo["monto_meta"]:
             cambios["monto_meta"] = int(meta)
         nueva_fecha = limite.isoformat() if limite else None
         if nueva_fecha != objetivo["fecha_limite"]:
             cambios["fecha_limite"] = nueva_fecha
+        if nueva_fecha and objetivo["aporte_periodo"]:
+            cambios["aporte_periodo"] = None  # con fecha, lo que pide sale de la fecha
     else:
         st.caption("En un pago, la meta y la fecha salen de las cuotas.")
     if nombre.strip() != objetivo["nombre"]:
@@ -228,8 +249,10 @@ for posicion, o in enumerate(activos):
                     detalle.append(f"próxima: {fecha_corta(o['proxima_cuota']['fecha'])}")
             elif o["fecha_limite"]:
                 detalle.append(f"para el {fecha_corta(o['fecha_limite'])}")
+            elif o["aporte_periodo"]:
+                detalle.append(f"sin fecha · {dinero(o['aporte_periodo'])} por período")
             else:
-                detalle.append("sin fecha")
+                detalle.append("sin fecha · recibe lo que sobre")
             st.caption(" · ".join(detalle))
             st.progress(o["porcentaje"] / 100,
                         text=f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])} · faltan {dinero(o['falta'])}")

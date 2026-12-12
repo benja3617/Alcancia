@@ -114,8 +114,12 @@ if periodos:
     fig.update_layout(barmode="stack")
     grafico(estilo(fig, alto=380))
 
+    if compartido and plan["integrantes"] > 1:
+        st.caption(f"👥 Partes iguales entre {plan['integrantes']}: este {unidad} a cada uno le tocan "
+                   f"**{dinero(periodos[0]['por_persona'])}**.")
+
     with st.expander("Ver la tabla completa, período por período"):
-        con_plazo = {r["id"] for r in plan["resumen"] if r["fecha_limite"]}
+        con_plazo = {o["id"] for o in objetivos if o["tipo"] == "pago" or o["fecha_limite"] or o["aporte_periodo"]}
         filas = []
         for p in periodos:
             fila = {"Desde": fecha_corta(p["inicio"])}
@@ -123,10 +127,14 @@ if periodos:
                 atrasado = a["asignado"] < a["pedido"] and a["id"] in con_plazo
                 fila[a["nombre"]] = dinero(a["asignado"]) + (" ⚠️" if atrasado else "")
             fila["Sobra"] = dinero(p["sobrante"]) if p["sobrante"] is not None else "—"
+            if compartido and plan["integrantes"] > 1:
+                fila["Por persona"] = dinero(p["por_persona"])
             fila["Avisos"] = " · ".join(p["avisos"])
             filas.append(fila)
         st.dataframe(pd.DataFrame(filas).fillna("—"), hide_index=True)
-        st.caption("⚠️ = recibió menos de lo que necesitaba para ir al día.")
+        st.caption(f"⚠️ = recibió menos de lo que necesitaba para ir al día. El primer {unidad} "
+                   f"cuenta desde el {'día 1' if plan['frecuencia'] == 'mensual' else 'lunes'} "
+                   "e incluye lo que ya aportaste.")
 
 # ---------------- Simulador ----------------
 st.divider()

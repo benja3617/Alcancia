@@ -7,6 +7,11 @@ from backend.excepciones import OperacionInvalida, SaldoInsuficiente
 from backend.fechas import sumar_periodos
 
 
+# Descripción con que se guarda el dinero que un propósito ya tenía al crearse.
+# No es ahorro del período: el planificador no lo cuenta como "aportado este mes".
+MONTO_INICIAL = "Monto inicial"
+
+
 class Movimiento(ABC):
     """Un movimiento de dinero en un objetivo. No se instancia directo: usa una subclase."""
 
@@ -115,7 +120,7 @@ class Objetivo:
 
     def __init__(self, id, espacio_id, nombre, monto_meta, *, categoria="otro",
                  descripcion=None, icono=None, prioridad=1, fecha_limite: date | None = None,
-                 estado="activo", completado_en=None):
+                 estado="activo", completado_en=None, aporte_periodo: int | None = None):
         self.id = id
         self.espacio_id = espacio_id
         self.nombre = nombre
@@ -127,6 +132,7 @@ class Objetivo:
         self.fecha_limite = fecha_limite
         self.estado = estado
         self.completado_en = completado_en
+        self.aporte_periodo = aporte_periodo  # solo ahorros sin fecha (ver planificador)
         self.movimientos: list[Movimiento] = []
 
     @property
@@ -167,6 +173,7 @@ class Objetivo:
             "fecha_limite": self.fecha_limite.isoformat() if self.fecha_limite else None,
             "estado": self.estado,
             "completado_en": self.completado_en,
+            "aporte_periodo": self.aporte_periodo,
             "saldo": self.saldo,
             "falta": self.falta,
             "porcentaje": self.porcentaje,
@@ -247,6 +254,8 @@ def objetivo_desde_fila(fila) -> Objetivo:
         "prioridad": fila["prioridad"],
         "estado": fila["estado"],
         "completado_en": fila["completado_en"],
+        # .keys(): sirve igual para filas de sqlite3 y para diccionarios de prueba antiguos
+        "aporte_periodo": fila["aporte_periodo"] if "aporte_periodo" in fila.keys() else None,
     }
     if fila["tipo"] == "ahorro":
         return ObjetivoAhorro(fila["id"], fila["espacio_id"], fila["nombre"], fila["monto_meta"],

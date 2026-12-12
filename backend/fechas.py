@@ -22,6 +22,18 @@ def sumar_meses(fecha: date, meses: int) -> date:
     return date(anio, mes, min(fecha.day, ultimo_dia))
 
 
+def inicio_periodo(fecha: date, frecuencia: str) -> date:
+    """El comienzo del período de calendario que contiene `fecha`.
+
+    mensual → el día 1 de ese mes · semanal → el lunes de esa semana.
+    """
+    if frecuencia == "semanal":
+        return fecha - timedelta(days=fecha.weekday())  # weekday(): lunes = 0
+    if frecuencia == "mensual":
+        return fecha.replace(day=1)
+    raise ValueError(f"Frecuencia desconocida: {frecuencia!r}")
+
+
 def sumar_periodos(fecha: date, cantidad: int, frecuencia: str) -> date:
     """Avanza `cantidad` semanas o meses desde `fecha`."""
     if frecuencia == "semanal":

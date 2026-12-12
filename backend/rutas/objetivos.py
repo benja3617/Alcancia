@@ -17,7 +17,7 @@ from backend.categorias import icono_de, ids_de_categorias
 from backend.db import transaccion
 from backend.excepciones import OperacionInvalida
 from backend.fechas import hoy, sumar_periodos
-from backend.modelos import CLASES_POR_TIPO, Correccion, movimiento_desde_fila, objetivo_desde_fila
+from backend.modelos import CLASES_POR_TIPO, MONTO_INICIAL, Correccion, movimiento_desde_fila, objetivo_desde_fila
 from backend.permisos import cargar_espacio, cargar_objetivo
 from backend.seguridad import requiere_login
 from backend.validaciones import leer_entero, leer_fecha, leer_json, leer_opcion, leer_texto
@@ -65,7 +65,12 @@ def crear_objetivo(espacio_id: int):
         fecha_limite = leer_fecha(datos, "fecha_limite", obligatorio=False)
         if fecha_limite is not None and fecha_limite <= hoy():
             raise OperacionInvalida("La fecha límite debe ser posterior a hoy")
+        aporte_periodo = leer_entero(datos, "aporte_periodo", minimo=1, maximo=MAXIMO_MONTO,
+                                     obligatorio=False)
     else:
+        if datos.get("aporte_periodo") is not None:
+            raise OperacionInvalida("Un pago no usa 'aporte_periodo': lo que pide sale de sus cuotas")
+        aporte_periodo = None
         monto_cuota = leer_entero(datos, "monto_cuota", minimo=1, maximo=MAXIMO_MONTO // 600)
         cantidad = leer_entero(datos, "cantidad_cuotas", minimo=1, maximo=600)
         primera = leer_fecha(datos, "fecha_primera_cuota")
@@ -83,13 +88,13 @@ def crear_objetivo(espacio_id: int):
         cursor = conexion.execute(
             "INSERT INTO objetivos (espacio_id, tipo, nombre, descripcion, categoria, icono, "
             "  monto_meta, fecha_limite, prioridad, monto_cuota, cantidad_cuotas, "
-            "  fecha_primera_cuota, frecuencia_cuota, creado_por) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  fecha_primera_cuota, frecuencia_cuota, creado_por, aporte_periodo) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (espacio_id, tipo, nombre, descripcion, categoria, icono, monto_meta,
              fecha_limite.isoformat() if fecha_limite else None,
              _siguiente_prioridad(conexion, espacio_id),
              cuotas["monto_cuota"], cuotas["cantidad_cuotas"],
-             cuotas["fecha_primera_cuota"], cuotas["frecuencia_cuota"], g.usuario_id),
+             cuotas["fecha_primera_cuota"], cuotas["frecuencia_cuota"], g.usuario_id, aporte_periodo),
         )
         objetivo_id = cursor.lastrowid
 
@@ -97,8 +102,8 @@ def crear_objetivo(espacio_id: int):
         if monto_inicial > 0:
             conexion.execute(
                 "INSERT INTO movimientos (objetivo_id, usuario_id, tipo, monto, fecha, descripcion) "
-                "VALUES (?, ?, 'aporte', ?, ?, 'Monto inicial')",
-                (objetivo_id, g.usuario_id, monto_inicial, hoy().isoformat()),
+                "VALUES (?, ?, 'aporte', ?, ?, ?)",
+                (objetivo_id, g.usuario_id, monto_inicial, hoy().isoformat(), MONTO_INICIAL),
             )
         objetivo = cargar_objetivo(conexion, g.usuario_id, objetivo_id)
 
@@ -165,8 +170,9 @@ def ver_objetivo(objetivo_id: int):
 
 # ---------- Editar ----------
 
-EDITABLES = {"nombre", "descripcion", "categoria", "icono", "fecha_limite", "monto_meta", "estado"}
-SOLO_AHORRO = {"fecha_limite", "monto_meta"}  # en un pago salen de las cuotas
+EDITABLES = {"nombre", "descripcion", "categoria", "icono", "fecha_limite", "monto_meta", "estado",
+             "aporte_periodo"}
+SOLO_AHORRO = {"fecha_limite", "monto_meta", "aporte_periodo"}  # en un pago salen de las cuotas
 
 
 @bp.patch("/api/objetivos/<int:objetivo_id>")
@@ -190,7 +196,8 @@ def editar_objetivo(objetivo_id: int):
         objetivo = cargar_objetivo(conexion, g.usuario_id, objetivo_id)
 
         if objetivo.tipo == "pago" and set(datos) & SOLO_AHORRO:
-            raise OperacionInvalida("En un pago, la meta y la fecha salen de las cuotas y no se editan")
+            raise OperacionInvalida("En un pago, la meta, la fecha y lo que se aparta salen de las "
+                                    "cuotas y no se editan")
 
         cambios: dict = {}
         if "nombre" in datos:
@@ -208,6 +215,9 @@ def editar_objetivo(objetivo_id: int):
             if fecha is not None and fecha <= hoy():
                 raise OperacionInvalida("La fecha límite debe ser posterior a hoy")
             cambios["fecha_limite"] = fecha.isoformat() if fecha else None
+        if "aporte_periodo" in datos:  # null = quitarlo (vuelve a recibir solo lo que sobre)
+            cambios["aporte_periodo"] = leer_entero(datos, "aporte_periodo", minimo=1,
+                                                    maximo=MAXIMO_MONTO, obligatorio=False)
         if "estado" in datos:
             nuevo = leer_opcion(datos, "estado", ESTADOS)
             if nuevo != objetivo.estado:

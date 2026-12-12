@@ -3,7 +3,7 @@
 import streamlit as st
 
 from frontend import api
-from frontend.comun import FRECUENCIA, dinero, espacio_actual, fecha_corta
+from frontend.comun import FRECUENCIA, avisar, dinero, espacio_actual, fecha_corta, rango_periodo
 
 espacio = espacio_actual()
 st.title(f"🏠 {espacio['nombre']}")
@@ -23,15 +23,86 @@ if not objetivos:
 
 unidad = FRECUENCIA[plan["frecuencia"]]
 primero = plan["periodos"][0] if plan["periodos"] else None
+compartido = espacio["tipo"] == "compartido"
+iconos = {o["id"]: o["icono"] or "🎯" for o in objetivos}
+# Los que piden su propio monto (con fecha, pago, o monto elegido) pueden quedar "cortos";
+# un ahorro sin fecha ni monto solo recibe lo que sobra
+compiten = {o["id"] for o in objetivos if o["tipo"] == "pago" or o["fecha_limite"] or o["aporte_periodo"]}
+
+
+# ---------------- El botón "Ahorrado" ----------------
+@st.dialog("💰 Ahorrado", width="medium")
+def ahorrado(periodo: dict) -> None:
+    asignaciones = [a for a in periodo["asignaciones"] if a["asignado"] > 0]
+    total = periodo["total_pendiente"]
+    st.markdown(f"Según el plan, este {unidad} falta apartar **{dinero(total)}**:")
+    for a in asignaciones:
+        if a["pendiente"]:
+            st.markdown(f"- {iconos.get(a['id'], '🎯')} {a['nombre']}: {dinero(a['pendiente'])}")
+
+    logrado = st.radio("¿Lograste apartarlo todo?", ["si", "no"], horizontal=True,
+                       format_func={"si": "✅ Sí, todo", "no": "⏳ No me alcanzó"}.get)
+    if logrado == "si":
+        if st.button(f"Registrar {dinero(total)}", type="primary", width="stretch"):
+            enviar({"modo": "completo"})
+        return
+
+    forma = st.segmented_control(
+        "¿Cómo lo registramos?", ["prioridad", "manual"], default="prioridad", required=True,
+        format_func={"prioridad": "🥇 Pagar prioridades primero", "manual": "✍️ Montos manuales"}.get)
+
+    if forma == "prioridad":
+        monto = st.number_input("¿Cuánto lograste apartar?", min_value=1, max_value=max(total, 1),
+                                value=max(total // 2, 1), step=1000)
+        # Vista previa: se llena en orden de prioridad, igual que lo hará el servidor
+        restante = monto
+        for a in asignaciones:
+            if not a["pendiente"]:
+                continue
+            dar = min(a["pendiente"], restante)
+            restante -= dar
+            if dar == a["pendiente"]:
+                st.markdown(f"✅ {a['nombre']}: {dinero(dar)} — cubierto")
+            elif dar > 0:
+                st.markdown(f"🟡 {a['nombre']}: {dinero(dar)} — quedan {dinero(a['pendiente'] - dar)} pendientes")
+            else:
+                st.markdown(f"⏳ {a['nombre']}: queda pendiente ({dinero(a['pendiente'])})")
+        if st.button(f"Registrar {dinero(monto)}", type="primary", width="stretch"):
+            enviar({"modo": "prioridad", "monto": int(monto)})
+    else:
+        st.caption("Escribe cuánto pusiste en cada uno (0 si nada).")
+        montos = {}
+        for a in asignaciones:
+            montos[str(a["id"])] = int(st.number_input(
+                f"{iconos.get(a['id'], '🎯')} {a['nombre']}", min_value=0, value=a["pendiente"],
+                step=1000, key=f"manual{a['id']}"))
+        suma = sum(montos.values())
+        if st.button(f"Registrar {dinero(suma)}", type="primary", width="stretch", disabled=suma == 0):
+            enviar({"modo": "manual", "montos": montos})
+
+
+def enviar(cuerpo: dict) -> None:
+    try:
+        respuesta = api.post(f"/api/espacios/{espacio['id']}/plan/registrar", cuerpo)
+    except api.ErrorAPI as e:
+        st.error(e.mensaje)
+        return
+    nuevo = respuesta["plan"]["periodos"][0]["total_pendiente"] if respuesta["plan"]["periodos"] else 0
+    mensaje = f"Registrado: {dinero(respuesta['total'])} en {len(respuesta['registrados'])} propósito(s)."
+    mensaje += f" Quedan pendientes {dinero(nuevo)}." if nuevo else f" ¡Este {unidad} está cumplido! 🎉"
+    avisar(mensaje)
+    st.rerun()
+
 
 # ---------------- Cifras principales ----------------
-ahorrado = sum(o["saldo"] for o in objetivos)
+juntado = sum(o["saldo"] for o in objetivos)
 meta = sum(o["monto_meta"] for o in objetivos)
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Llevas juntado", dinero(ahorrado), border=True)
-c2.metric("Te falta", dinero(meta - ahorrado), border=True)
-c3.metric(f"Apartar este {unidad}", dinero(primero["total_asignado"]) if primero else dinero(0), border=True,
-          help="Lo que el plan reparte en el período actual según tu capacidad y tus prioridades.")
+c1.metric("Llevas juntado", dinero(juntado), border=True)
+c2.metric("Te falta", dinero(meta - juntado), border=True)
+c3.metric(f"Falta apartar este {unidad}", dinero(primero["total_pendiente"]) if primero else dinero(0),
+          border=True, help=f"Lo que el plan reparte este {unidad}, menos lo que ya aportaste desde el "
+                            f"comienzo del {unidad}.")
 atrasados = [r for r in plan["resumen"] if r["cumple_plazo"] is False]
 c4.metric("Propósitos atrasados", len(atrasados), border=True)
 
@@ -40,8 +111,8 @@ if plan["capacidad"] is None:
                f"**haría falta**: {dinero(plan['necesario_primer_periodo'])} este {unidad}.", icon="💡")
 elif plan["alcanza"] is False:
     st.warning(f"Para tener todo al día este {unidad} harían falta "
-               f"{dinero(plan['necesario_primer_periodo'])} y puedes {dinero(plan['capacidad'])}. "
-               "Se reparte según tus prioridades.", icon="⚖️")
+               f"{dinero(plan['necesario_primer_periodo'])} y hay {dinero(plan['capacidad'])}. "
+               "Se reparte según las prioridades.", icon="⚖️")
 
 izquierda, derecha = st.columns([1.1, 1], gap="large")
 
@@ -51,23 +122,39 @@ with izquierda:
     if primero is None:
         st.success("¡Todo está completo! 🎉")
     else:
-        st.caption(f"Del {fecha_corta(primero['inicio'])} al {fecha_corta(primero['fin'])}")
-        iconos = {o["id"]: o["icono"] or "🎯" for o in objetivos}
-        con_plazo = {r["id"] for r in plan["resumen"] if r["fecha_limite"]}
+        st.caption(f"{rango_periodo(primero)} · plan: {dinero(primero['total_asignado'])}")
+        if compartido and plan["integrantes"] > 1:
+            st.info(f"Son {plan['integrantes']}: a cada uno le tocan **{dinero(primero['por_persona'])}** "
+                    f"este {unidad}" + (f" (faltan {dinero(primero['pendiente_por_persona'])} por persona)."
+                                        if primero["total_pendiente"] else "."), icon="👥")
         for a in primero["asignaciones"]:
-            # Un ahorro sin fecha no puede ir "atrasado": recibe lo que sobra
-            falta = a["pedido"] - a["asignado"] if a["id"] in con_plazo else 0
+            if a["asignado"] == 0 and a["aportado"] == 0:
+                continue
             with st.container(border=True):
                 col_a, col_b = st.columns([3, 2])
                 col_a.markdown(f"{iconos.get(a['id'], '🎯')} **{a['nombre']}**")
                 col_b.markdown(f"<div class='monto'>{dinero(a['asignado'])}</div>", unsafe_allow_html=True)
-                if falta > 0:
-                    st.caption(f"⚠️ Necesitaba {dinero(a['pedido'])} para ir al día: faltan {dinero(falta)}")
+                if a["pendiente"] == 0:
+                    st.caption("✅ Listo este " + unidad)
+                elif a["aportado"] > 0:
+                    st.caption(f"⏳ Llevas {dinero(a['aportado'])}: faltan {dinero(a['pendiente'])}")
+                else:
+                    st.caption("⏳ Pendiente")
+                corto = a["pedido"] - a["asignado"] if a["id"] in compiten else 0
+                if corto > 0:
+                    st.caption(f"⚠️ Necesitaba {dinero(a['pedido'])} para ir al día: no alcanzó por {dinero(corto)}")
         if primero["sobrante"]:
-            st.caption(f"💚 Te sobran {dinero(primero['sobrante'])} este {unidad}: quedan libres.")
+            st.caption(f"💚 Sobran {dinero(primero['sobrante'])} este {unidad}: quedan libres.")
         for aviso in primero["avisos"]:
             if "cuota" in aviso:
                 st.error(aviso, icon="📅")
+
+        if primero["total_pendiente"] > 0:
+            if st.button(f"💰 Ahorrado", type="primary", width="stretch",
+                         help="Registra de una vez lo que apartaste este " + unidad):
+                ahorrado(primero)
+        else:
+            st.success(f"Este {unidad} ya está cumplido. ¡Bien! 🎉", icon="✅")
 
 # ---------------- Cómo va cada propósito ----------------
 with derecha:
@@ -84,7 +171,12 @@ with derecha:
             elif r.get("cumple_plazo") is False:
                 estimado = fecha_corta(r["fecha_estimada"]) if r.get("fecha_estimada") else "no alcanza"
                 st.caption(f"⚠️ Atrasado · límite {fecha_corta(r['fecha_limite'])}, estimado {estimado}")
+            elif r.get("fecha_estimada") and o["aporte_periodo"]:
+                st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad} · "
+                           f"estimado {fecha_corta(r['fecha_estimada'])}")
             elif r.get("fecha_estimada"):
                 st.caption(f"Sin fecha límite · estimado {fecha_corta(r['fecha_estimada'])}")
+            elif o["aporte_periodo"]:
+                st.caption(f"Sin fecha · {dinero(o['aporte_periodo'])} por {unidad}")
             else:
                 st.caption("Sin fecha límite · recibe lo que sobre")

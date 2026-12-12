@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS objetivos (
     fecha_limite  TEXT,
     -- 1 = lo más importante. Decide el orden de reparto cuando el dinero no alcanza
     prioridad     INTEGER NOT NULL DEFAULT 1 CHECK (prioridad >= 1),
+    -- Solo ahorros sin fecha: cuánto quiere apartarle la persona por período.
+    -- Con este monto compite por prioridad; sin él, recibe solo lo que sobra.
+    aporte_periodo INTEGER CHECK (aporte_periodo > 0),
     -- Solo para tipo 'pago': cuotas fijas
     monto_cuota         INTEGER,
     cantidad_cuotas     INTEGER,
@@ -134,6 +137,7 @@ COLUMNAS_NUEVAS = [
     ("espacios", "capacidad", "INTEGER CHECK (capacidad >= 0)"),
     ("espacios", "frecuencia",
      "TEXT NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))"),
+    ("objetivos", "aporte_periodo", "INTEGER CHECK (aporte_periodo > 0)"),
 ]
 
 

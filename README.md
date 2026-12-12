@@ -38,6 +38,7 @@ python -m tests.probar_auth
 python -m tests.probar_objetivos
 python -m tests.probar_planificador
 python -m tests.probar_compartidos
+python -m tests.probar_ahorrado
 ```
 
 Las pruebas usan una base de datos temporal: nunca tocan tus datos.

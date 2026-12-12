@@ -1,6 +1,6 @@
 """Cosas que usan todas las páginas: formato de dinero, avisos, colores y gráficos."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import plotly.graph_objects as go
 import streamlit as st
@@ -32,6 +32,13 @@ def fecha_corta(texto: str | None) -> str:
         return "—"
     f = date.fromisoformat(texto[:10])
     return f"{f.day} {MESES[f.month - 1]} {f.year}"
+
+
+def rango_periodo(periodo: dict) -> str:
+    """"Del 1 dic 2026 al 31 dic 2026": el fin del plan es el día en que empieza
+    el siguiente período, así que se muestra el día anterior."""
+    ultimo = date.fromisoformat(periodo["fin"]) - timedelta(days=1)
+    return f"Del {fecha_corta(periodo['inicio'])} al {fecha_corta(ultimo.isoformat())}"
 
 
 def avisar(mensaje: str) -> None:

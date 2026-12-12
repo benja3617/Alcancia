@@ -1,10 +1,14 @@
-"""Rutas del planificador: el plan real y el simulador.
+"""Rutas del planificador: el plan real, el simulador y el botón "Ahorrado".
 
-Las dos usan exactamente la misma función pura (planificador.plan_completo).
-La diferencia es solo de dónde salen los datos de entrada:
-  - plan:     de la base de datos, tal cual están.
-  - simular:  de la base de datos + los cambios que envía la persona ("¿y si...?").
-              NADA se guarda.
+Las tres usan la misma función pura del planificador. Solo cambia de dónde salen
+los datos de entrada:
+  - plan:      de la base de datos, tal cual están.
+  - simular:   de la base de datos + los cambios que envía la persona ("¿y si...?").
+               NADA se guarda.
+  - registrar: calcula lo que falta apartar este período y lo guarda como aportes.
+
+Los períodos son de calendario: el plan empieza el día 1 del mes (o el lunes de la
+semana) y descuenta lo que ya se aportó desde ese día.
 """
 
 from dataclasses import replace
@@ -13,40 +17,66 @@ from flask import Blueprint, g, jsonify
 
 from backend.db import transaccion
 from backend.excepciones import OperacionInvalida
-from backend.fechas import hoy
+from backend.fechas import hoy, inicio_periodo
+from backend.modelos import Aporte
 from backend.permisos import cargar_espacio, cargar_objetivos_activos
-from backend.planificador import plan_completo, proposito_desde_objetivo
+from backend.planificador import plan_completo, planificar, proposito_desde_objetivo
 from backend.seguridad import requiere_login
 from backend.validaciones import leer_entero, leer_fecha, leer_json, leer_opcion
 
 bp = Blueprint("plan", __name__)
 
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"]
 
-def _datos_base(espacio_id: int):
-    """Propósitos activos (como PropositoPlan) + capacidad y frecuencia.
 
-    - Espacio individual: las preferencias de la persona (PATCH /api/yo).
+def _cargar(conexion, espacio_id: int) -> dict:
+    """Todo lo que necesita el planificador, leído con permiso.
+
+    - Espacio individual: capacidad y frecuencia de la persona (PATCH /api/yo).
     - Espacio compartido: las del grupo, guardadas en el espacio (PATCH /api/espacios/<id>).
     """
-    with transaccion() as conexion:
-        espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
-        objetivos = cargar_objetivos_activos(conexion, g.usuario_id, espacio_id)
-        if espacio["tipo"] == "compartido":
-            origen = espacio
-        else:
-            origen = conexion.execute(
-                "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
-            ).fetchone()
-    propositos = [proposito_desde_objetivo(o) for o in objetivos]
-    return propositos, origen["capacidad"], origen["frecuencia"]
+    espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
+    objetivos = cargar_objetivos_activos(conexion, g.usuario_id, espacio_id)
+    if espacio["tipo"] == "compartido":
+        origen = espacio
+    else:
+        origen = conexion.execute(
+            "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
+        ).fetchone()
+    integrantes = conexion.execute(
+        "SELECT COUNT(*) FROM miembros WHERE espacio_id = ?", (espacio_id,)
+    ).fetchone()[0]
+    return {"objetivos": objetivos, "capacidad": origen["capacidad"],
+            "frecuencia": origen["frecuencia"], "integrantes": integrantes}
+
+
+def _propositos(objetivos, frecuencia: str):
+    """Los PropositoPlan y el día en que empieza el período actual."""
+    desde = inicio_periodo(hoy(), frecuencia)
+    return [proposito_desde_objetivo(o, desde) for o in objetivos], desde
+
+
+def _armar(propositos, capacidad, frecuencia, desde, integrantes: int) -> dict:
+    """El plan listo para JSON, con la parte que le toca a cada integrante."""
+    plan = plan_completo(propositos, capacidad, frecuencia, desde)
+    plan["integrantes"] = integrantes
+    for periodo in plan["periodos"]:
+        # Partes iguales, redondeando hacia arriba para no quedar cortos
+        periodo["por_persona"] = -(-periodo["total_asignado"] // integrantes)
+        periodo["pendiente_por_persona"] = -(-periodo["total_pendiente"] // integrantes)
+    return plan
 
 
 @bp.get("/api/espacios/<int:espacio_id>/plan")
 @requiere_login
 def ver_plan(espacio_id: int):
     """El plan con los datos guardados: capacidad, frecuencia y prioridades actuales."""
-    propositos, capacidad, frecuencia = _datos_base(espacio_id)
-    return jsonify(plan_completo(propositos, capacidad, frecuencia, hoy())), 200
+    with transaccion() as conexion:
+        datos = _cargar(conexion, espacio_id)
+    propositos, desde = _propositos(datos["objetivos"], datos["frecuencia"])
+    plan = _armar(propositos, datos["capacidad"], datos["frecuencia"], desde, datos["integrantes"])
+    return jsonify(plan), 200
 
 
 def _leer_lista_de_ids(datos: dict, campo: str, validos: set[int]) -> list[int]:
@@ -63,6 +93,18 @@ def _leer_lista_de_ids(datos: dict, campo: str, validos: set[int]) -> list[int]:
     return valor
 
 
+def _ids_de_objeto(valor, campo: str, validos: set[int]) -> dict[int, object]:
+    """Un objeto JSON {"id": valor} → {id: valor}, revisando que cada id sea válido."""
+    if not isinstance(valor, dict):
+        raise OperacionInvalida(f"'{campo}' debe ser un objeto {{id: valor}}")
+    resultado = {}
+    for clave, contenido in valor.items():
+        if not clave.isdigit() or int(clave) not in validos:
+            raise OperacionInvalida(f"'{clave}' no es un propósito activo de este espacio")
+        resultado[int(clave)] = contenido
+    return resultado
+
+
 @bp.post("/api/espacios/<int:espacio_id>/plan/simular")
 @requiere_login
 def simular_plan(espacio_id: int):
@@ -77,19 +119,23 @@ def simular_plan(espacio_id: int):
         }
     """
     datos = leer_json()
-    propositos, capacidad, frecuencia = _datos_base(espacio_id)
-    por_id = {p.id: p for p in propositos}
-    ids = set(por_id)
-
     campos_validos = {"capacidad", "frecuencia", "orden", "fechas_limite", "excluir"}
     sobrantes = set(datos) - campos_validos
     if sobrantes:
         raise OperacionInvalida(f"Campos no reconocidos: {', '.join(sorted(sobrantes))}")
 
+    with transaccion() as conexion:
+        base = _cargar(conexion, espacio_id)
+    capacidad, frecuencia = base["capacidad"], base["frecuencia"]
     if "capacidad" in datos:  # puede venir null a propósito
         capacidad = leer_entero(datos, "capacidad", minimo=0, obligatorio=False)
     if "frecuencia" in datos:
         frecuencia = leer_opcion(datos, "frecuencia", ("semanal", "mensual"))
+
+    # Se arman DESPUÉS de saber la frecuencia: de ella depende dónde empieza el período
+    propositos, desde = _propositos(base["objetivos"], frecuencia)
+    por_id = {p.id: p for p in propositos}
+    ids = set(por_id)
 
     if "orden" in datos:
         orden = _leer_lista_de_ids(datos, "orden", ids)
@@ -101,21 +147,90 @@ def simular_plan(espacio_id: int):
 
     if "fechas_limite" in datos:
         fechas = datos["fechas_limite"]
-        if not isinstance(fechas, dict):
-            raise OperacionInvalida("'fechas_limite' debe ser un objeto {id: fecha}")
-        for clave in fechas:
-            if not clave.isdigit() or int(clave) not in ids:
-                raise OperacionInvalida(f"'{clave}' no es un propósito activo de este espacio")
-            id_ = int(clave)
+        for id_ in _ids_de_objeto(fechas, "fechas_limite", ids):
             if por_id[id_].tipo != "ahorro":
                 raise OperacionInvalida("Solo se puede cambiar la fecha de un ahorro; la de un pago sale de sus cuotas")
-            fecha = leer_fecha(fechas, clave, obligatorio=False)
+            fecha = leer_fecha(fechas, str(id_), obligatorio=False)
             por_id[id_] = replace(por_id[id_], fecha_limite=fecha)
 
     if "excluir" in datos:
         for id_ in _leer_lista_de_ids(datos, "excluir", ids):
             del por_id[id_]
 
-    plan = plan_completo(list(por_id.values()), capacidad, frecuencia, hoy())
+    plan = _armar(list(por_id.values()), capacidad, frecuencia, desde, base["integrantes"])
     plan["simulacion"] = True
     return jsonify(plan), 200
+
+
+@bp.post("/api/espacios/<int:espacio_id>/plan/registrar")
+@requiere_login
+def registrar_ahorrado(espacio_id: int):
+    """El botón "Ahorrado": registra como aportes lo que falta apartar este período.
+
+        {"modo": "completo"}                         ← aparté TODO lo que decía el plan
+        {"modo": "prioridad", "monto": 120000}       ← aparté menos: cubrir por prioridad,
+                                                       el resto queda pendiente
+        {"modo": "manual", "montos": {"3": 50000}}   ← yo digo cuánto fue a cada uno
+    """
+    datos = leer_json()
+    modo = leer_opcion(datos, "modo", ("completo", "prioridad", "manual"))
+
+    # inmediata: calcular lo pendiente y guardar los aportes sin que nadie se meta entremedio
+    with transaccion(inmediata=True) as conexion:
+        base = _cargar(conexion, espacio_id)
+        objetivos = {o.id: o for o in base["objetivos"]}
+        propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
+        actual = next(planificar(propositos, base["capacidad"], base["frecuencia"], desde), None)
+
+        # Lo que falta este período, EN ORDEN DE REPARTO (el mismo orden del plan)
+        pendientes = {}
+        if actual is not None:
+            pendientes = {id_: actual.pendiente(id_) for id_ in actual.pedido if actual.pendiente(id_) > 0}
+
+        sobrante = 0
+        if modo == "completo":
+            if not pendientes:
+                raise OperacionInvalida("Este período ya está cumplido: no hay nada pendiente")
+            montos = pendientes
+        elif modo == "prioridad":
+            if not pendientes:
+                raise OperacionInvalida("Este período ya está cumplido: no hay nada pendiente")
+            restante = leer_entero(datos, "monto", minimo=1, maximo=10**12)
+            montos = {}
+            for id_, falta in pendientes.items():  # los dicts mantienen el orden de inserción
+                dar = min(falta, restante)
+                if dar > 0:
+                    montos[id_] = dar
+                    restante -= dar
+            sobrante = restante
+        else:
+            montos = {}
+            for id_, valor in _ids_de_objeto(datos.get("montos"), "montos", set(objetivos)).items():
+                monto = leer_entero({"monto": valor}, "monto", minimo=0, maximo=10**12)
+                if monto > objetivos[id_].falta:
+                    raise OperacionInvalida(f"A «{objetivos[id_].nombre}» le faltan solo "
+                                            f"${objetivos[id_].falta:,}".replace(",", "."))
+                if monto > 0:
+                    montos[id_] = monto
+            if not montos:
+                raise OperacionInvalida("Indica al menos un monto mayor que 0")
+
+        fecha = hoy()
+        descripcion = f"Ahorro de {MESES[desde.month - 1]}" if base["frecuencia"] == "mensual" \
+            else f"Ahorro de la semana del {desde.day}/{desde.month}"
+        registrados = []
+        for id_, monto in montos.items():
+            aporte = Aporte(None, id_, g.usuario_id, monto, fecha.isoformat(), descripcion)
+            objetivos[id_].agregar(aporte)  # mismas reglas que un aporte normal
+            conexion.execute(
+                "INSERT INTO movimientos (objetivo_id, usuario_id, tipo, monto, fecha, descripcion) "
+                "VALUES (?, ?, 'aporte', ?, ?, ?)",
+                (id_, g.usuario_id, monto, fecha.isoformat(), descripcion),
+            )
+            registrados.append({"id": id_, "nombre": objetivos[id_].nombre, "monto": monto})
+
+    # El plan nuevo ya considera estos aportes como "aportado este período"
+    nuevos, desde = _propositos(base["objetivos"], base["frecuencia"])
+    plan = _armar(nuevos, base["capacidad"], base["frecuencia"], desde, base["integrantes"])
+    return jsonify({"registrados": registrados, "total": sum(montos.values()),
+                    "sobrante": sobrante, "plan": plan}), 201

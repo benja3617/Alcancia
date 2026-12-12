@@ -8,7 +8,11 @@ función con otros datos de entrada.
 Decisiones de diseño (docs/diseno.md):
   - Se reparte en ORDEN DE PRIORIDAD: cada propósito recibe lo que pide, o lo
     que quede si no alcanza.
-  - Un ahorro SIN fecha recibe solo lo que sobra después de los que tienen plazo.
+  - Un ahorro SIN fecha pide el monto por período que eligió la persona
+    (aporte_periodo) y compite por prioridad. Si no lo eligió, recibe solo lo
+    que sobra después de los demás.
+  - Los períodos son de CALENDARIO (del 1 al fin de mes, o de lunes a domingo).
+    Lo que ya se aportó en el período actual se descuenta de lo que falta apartar.
   - Lo que sobra en un período queda libre (no se adelanta automáticamente).
   - El dinero de un período se considera apartado al COMIENZO del período
     (por ejemplo, el día que llega el sueldo o la mesada).
@@ -19,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from backend.fechas import sumar_periodos
+from backend.modelos import MONTO_INICIAL
 
 # Para no simular para siempre si la capacidad no alcanza nunca: 10 años
 HORIZONTE = {"semanal": 520, "mensual": 120}
@@ -44,10 +49,22 @@ class PropositoPlan:
     fecha_limite: date | None = None
     monto_cuota: int | None = None                  # solo pagos
     vencimientos: tuple[date, ...] = ()             # solo pagos: fecha de cada cuota
+    aporte_periodo: int | None = None               # solo ahorros sin fecha
+    aportado_periodo: int = 0   # lo que ya se aportó en el período ACTUAL (va dentro de saldo)
 
     @property
     def tiene_plazo(self) -> bool:
         return self.tipo == "pago" or self.fecha_limite is not None
+
+    @property
+    def compite(self) -> bool:
+        """¿Pide un monto propio cada período? (si no, solo recibe lo que sobra)"""
+        return self.tiene_plazo or self.aporte_periodo is not None
+
+    @property
+    def saldo_inicio(self) -> int:
+        """Lo que llevaba cuando empezó el período actual."""
+        return self.saldo - self.aportado_periodo
 
 
 @dataclass
@@ -58,14 +75,23 @@ class Periodo:
     inicio: date
     fin: date                   # el día en que empieza el siguiente (no incluido)
     pedido: dict[int, int]      # id → cuánto necesitaba para ir al día
-    asignado: dict[int, int]    # id → cuánto recibió de verdad
+    asignado: dict[int, int]    # id → cuánto le toca según el plan
     sobrante: int | None        # None si no hay capacidad definida
     avisos: list[str] = field(default_factory=list)
     cuotas_sin_cubrir: set[int] = field(default_factory=set)  # ids de pagos atrasados aquí
+    aportado: dict[int, int] = field(default_factory=dict)    # solo el período actual: lo ya hecho
 
     @property
     def total_asignado(self) -> int:
         return sum(self.asignado.values())
+
+    def pendiente(self, id_: int) -> int:
+        """Lo que todavía falta apartar este período para cumplir el plan."""
+        return max(self.asignado.get(id_, 0) - self.aportado.get(id_, 0), 0)
+
+    def avance(self, id_: int) -> int:
+        """Cuánto sube el saldo en este período: lo planificado, o lo aportado si fue más."""
+        return max(self.asignado.get(id_, 0), self.aportado.get(id_, 0))
 
 
 @dataclass
@@ -89,21 +115,25 @@ class ResumenProposito:
         return max((self.fecha_estimada - self.fecha_limite).days, 0)
 
 
-def proposito_desde_objetivo(objetivo) -> PropositoPlan:
-    """Convierte un ObjetivoAhorro / ObjetivoPago (modelos.py) en un PropositoPlan."""
+def proposito_desde_objetivo(objetivo, inicio_periodo: date | None = None) -> PropositoPlan:
+    """Convierte un ObjetivoAhorro / ObjetivoPago (modelos.py) en un PropositoPlan.
+
+    Si se da `inicio_periodo`, se suma lo aportado desde esa fecha (el período actual).
+    """
+    aportado = 0
+    if inicio_periodo is not None:
+        desde = inicio_periodo.isoformat()  # las fechas ISO se pueden comparar como texto
+        # El monto inicial era dinero que ya se tenía: no es ahorro de este período
+        aportado = sum(m.efecto for m in objetivo
+                       if str(m.fecha)[:10] >= desde and m.descripcion != MONTO_INICIAL)
+    comunes = dict(id=objetivo.id, nombre=objetivo.nombre, tipo=objetivo.tipo,
+                   prioridad=objetivo.prioridad, monto_meta=objetivo.monto_meta,
+                   saldo=objetivo.saldo, fecha_limite=objetivo.fecha_limite,
+                   aportado_periodo=aportado)
     if objetivo.tipo == "pago":
-        return PropositoPlan(
-            id=objetivo.id, nombre=objetivo.nombre, tipo="pago",
-            prioridad=objetivo.prioridad, monto_meta=objetivo.monto_meta,
-            saldo=objetivo.saldo, fecha_limite=objetivo.fecha_limite,
-            monto_cuota=objetivo.monto_cuota,
-            vencimientos=tuple(fecha for _, fecha in objetivo.fechas_de_cuotas()),
-        )
-    return PropositoPlan(
-        id=objetivo.id, nombre=objetivo.nombre, tipo="ahorro",
-        prioridad=objetivo.prioridad, monto_meta=objetivo.monto_meta,
-        saldo=objetivo.saldo, fecha_limite=objetivo.fecha_limite,
-    )
+        return PropositoPlan(**comunes, monto_cuota=objetivo.monto_cuota,
+                             vencimientos=tuple(fecha for _, fecha in objetivo.fechas_de_cuotas()))
+    return PropositoPlan(**comunes, aporte_periodo=objetivo.aporte_periodo)
 
 
 # =====================================================================
@@ -193,10 +223,12 @@ def planificar(propositos: list[PropositoPlan], capacidad: int | None, frecuenci
     (por ejemplo, capacidad 0), o al llegar al horizonte.
     """
     limite = max_periodos if max_periodos is not None else HORIZONTE[frecuencia]
-    saldos = {p.id: p.saldo for p in propositos}  # saldos SIMULADOS: van cambiando
+    # Saldos SIMULADOS: van cambiando. Parten desde el COMIENZO del período actual,
+    # así lo aportado este mes cuenta como parte de lo que el plan pedía este mes.
+    saldos = {p.id: p.saldo_inicio for p in propositos}
     orden = sorted(propositos, key=lambda p: (p.prioridad, p.id))
-    con_plazo = [p for p in orden if p.tiene_plazo]
-    sin_plazo = [p for p in orden if not p.tiene_plazo]
+    compiten = [p for p in orden if p.compite]          # piden su propio monto
+    sin_plazo = [p for p in orden if not p.compite]     # se llevan lo que sobre
 
     for numero, (inicio, fin) in enumerate(periodos(desde, frecuencia)):
         if numero >= limite:
@@ -206,7 +238,7 @@ def planificar(propositos: list[PropositoPlan], capacidad: int | None, frecuenci
 
         # Cuotas que YA estaban vencidas antes de empezar el plan: se revisan con el
         # saldo de hoy, ANTES de repartir (lo que se aparte ahora ya llega tarde).
-        previos, atrasados_previos = ([], set()) if numero > 0 else _cuotas_ya_vencidas(con_plazo, inicio)
+        previos, atrasados_previos = ([], set()) if numero > 0 else _cuotas_ya_vencidas(compiten, inicio)
 
         restante = capacidad
         pedido: dict[int, int] = {}
@@ -223,15 +255,17 @@ def planificar(propositos: list[PropositoPlan], capacidad: int | None, frecuenci
                 if restante is not None:
                     restante -= dar
 
-        # Primera pasada: los que tienen plazo, en orden de prioridad
-        for p in con_plazo:
+        # Primera pasada: los que piden su propio monto, en orden de prioridad
+        for p in compiten:
             if saldos[p.id] >= p.monto_meta:
                 continue
             if p.tipo == "pago":
                 pide = pide_pago(saldos[p.id], p.monto_cuota, p.vencimientos, desde, numero, frecuencia)
-            else:
+            elif p.fecha_limite is not None:
                 restantes = periodos_hasta(desde, numero, p.fecha_limite, frecuencia)
                 pide = pide_ahorro(p.monto_meta - saldos[p.id], restantes)
+            else:  # sin fecha, con el monto que eligió la persona (sin pasarse de la meta)
+                pide = min(p.aporte_periodo, p.monto_meta - saldos[p.id])
             repartir(p, pide)
 
         # Segunda pasada: los que no tienen plazo se llevan lo que sobre
@@ -239,13 +273,16 @@ def planificar(propositos: list[PropositoPlan], capacidad: int | None, frecuenci
             for p in sin_plazo:
                 repartir(p, p.monto_meta - saldos[p.id])
 
-        for id_, monto in asignado.items():
-            saldos[id_] += monto
-
-        avisos, atrasados = _avisos(con_plazo, saldos, pedido, asignado, inicio, fin)
+        # En el período actual, lo ya aportado también cuenta (si fue más que lo planificado)
+        aportado = {p.id: p.aportado_periodo for p in propositos if p.aportado_periodo} if numero == 0 else {}
         periodo = Periodo(numero=numero + 1, inicio=inicio, fin=fin, pedido=pedido,
-                          asignado=asignado, sobrante=restante,
-                          avisos=previos + avisos, cuotas_sin_cubrir=atrasados_previos | atrasados)
+                          asignado=asignado, sobrante=restante, aportado=aportado)
+        for p in propositos:
+            saldos[p.id] += periodo.avance(p.id)
+
+        avisos, atrasados = _avisos(compiten, saldos, pedido, asignado, inicio, fin)
+        periodo.avisos = previos + avisos
+        periodo.cuotas_sin_cubrir = atrasados_previos | atrasados
         yield periodo
 
         if periodo.total_asignado == 0:
@@ -300,12 +337,12 @@ def resumir(propositos: list[PropositoPlan], plan: list[Periodo], desde: date) -
     """Para cada propósito: cuándo se completaría y si cumple su plazo."""
     resumenes = []
     for p in sorted(propositos, key=lambda p: (p.prioridad, p.id)):
-        fecha_estimada = desde if p.saldo >= p.monto_meta else None
-        saldo = p.saldo
+        fecha_estimada = desde if p.saldo_inicio >= p.monto_meta else None
+        saldo = p.saldo_inicio
         for periodo in plan:
             if fecha_estimada is not None:
                 break
-            saldo += periodo.asignado.get(p.id, 0)
+            saldo += periodo.avance(p.id)
             if saldo >= p.monto_meta:
                 fecha_estimada = periodo.inicio
 
@@ -333,9 +370,10 @@ def plan_completo(propositos: list[PropositoPlan], capacidad: int | None, frecue
     plan = list(planificar(propositos, capacidad, frecuencia, desde))
     resumen = resumir(propositos, plan, desde)
     nombres = {p.id: p.nombre for p in propositos}
-    # Solo cuentan los que tienen plazo: un ahorro sin fecha no tiene un "estar al día"
-    con_plazo = {p.id for p in propositos if p.tiene_plazo}
-    necesario = sum(m for id_, m in plan[0].pedido.items() if id_ in con_plazo) if plan else 0
+    # Solo cuentan los que piden su propio monto: un ahorro sin fecha ni monto elegido
+    # no tiene un "estar al día"
+    compiten = {p.id for p in propositos if p.compite}
+    necesario = sum(m for id_, m in plan[0].pedido.items() if id_ in compiten) if plan else 0
     pendientes = [p for p in propositos if p.saldo < p.monto_meta]
 
     return {
@@ -364,10 +402,12 @@ def plan_completo(propositos: list[PropositoPlan], capacidad: int | None, frecue
                 "fin": periodo.fin.isoformat(),
                 "asignaciones": [
                     {"id": id_, "nombre": nombres[id_], "pedido": periodo.pedido.get(id_, 0),
-                     "asignado": periodo.asignado.get(id_, 0)}
+                     "asignado": periodo.asignado.get(id_, 0),
+                     "aportado": periodo.aportado.get(id_, 0), "pendiente": periodo.pendiente(id_)}
                     for id_ in periodo.pedido
                 ],
                 "total_asignado": periodo.total_asignado,
+                "total_pendiente": sum(periodo.pendiente(id_) for id_ in periodo.pedido),
                 "sobrante": periodo.sobrante,
                 "avisos": periodo.avisos,
             }
