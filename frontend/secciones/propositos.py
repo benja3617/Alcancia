@@ -79,8 +79,8 @@ def nuevo_proposito():
                                 format_func=lambda t: {"ahorro": "💰 Juntar un monto",
                                                        "pago": "📅 Pagar en cuotas"}[t])
     nombre = st.text_input("Nombre", placeholder="Viaje al sur, notebook, curso de inglés…", max_chars=80)
-    categoria = st.selectbox("Categoría", list(CATEGORIAS), format_func=nombre_categoria,
-                             index=list(CATEGORIAS).index("otro"))
+    categoria = st.selectbox("Categoría", list(categorias()), format_func=nombre_categoria,
+                             index=list(categorias()).index("otro"))
     datos = {"tipo": tipo, "nombre": nombre, "categoria": categoria}
 
     if tipo == "ahorro":
@@ -153,8 +153,8 @@ def registrar(objetivo: dict):
 def editar(objetivo: dict):
     cambios = {}
     nombre = st.text_input("Nombre", value=objetivo["nombre"], max_chars=80)
-    categoria = st.selectbox("Categoría", list(CATEGORIAS), format_func=nombre_categoria,
-                             index=list(CATEGORIAS).index(objetivo["categoria"]))
+    categoria = st.selectbox("Categoría", list(categorias()), format_func=nombre_categoria,
+                             index=list(categorias()).index(objetivo["categoria"]))
     if objetivo["tipo"] == "ahorro":
         meta = st.number_input("Meta", min_value=1, value=objetivo["monto_meta"], step=10000)
         con_fecha = st.toggle("Tiene fecha límite", value=objetivo["fecha_limite"] is not None)
