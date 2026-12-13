@@ -28,8 +28,7 @@ with centro:
 
     with crear, st.form("crear"):
         nombre = st.text_input("Tu nombre")
-        email_nuevo = st.text_input("Email ", help="Con este email otras personas te pueden "
-                                                  "agregar a un espacio compartido.")
+        email_nuevo = st.text_input("Email ")
         clave = st.text_input("Contraseña ", type="password", help="Mínimo 8 caracteres.")
         clave2 = st.text_input("Repite la contraseña", type="password")
         if st.form_submit_button("Crear cuenta", type="primary", width="stretch"):

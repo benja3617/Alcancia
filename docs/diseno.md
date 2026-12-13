@@ -7,7 +7,7 @@
 
 **Incluido**
 - Cuentas de usuario con registro e inicio de sesión.
-- Espacios ilimitados por usuario: individuales y compartidos.
+- Un espacio personal por usuario (se crea solo al registrarse).
 - Propósitos con nombre libre, de dos tipos: **ahorros** (juntar un monto antes
   de una fecha) y **pagos** (cuotas fijas con fechas de vencimiento).
 - **Planificador por prioridad**: la persona indica cuánto puede apartar por
@@ -19,8 +19,9 @@
 - Dashboard, estadísticas y gráficos.
 
 **Fuera de alcance (por ahora)**
-- Enlaces de invitación: a un espacio compartido se agrega a otra persona
-  escribiendo el **email con el que ya se registró**.
+- Espacios compartidos (ahorrar en grupo). Existieron en una versión anterior y se
+  quitaron para enfocar la app en una sola persona; las tablas `espacios` y `miembros`
+  se mantienen porque son la base de los permisos.
 - Recordatorios, avisos, notificaciones y desafíos.
 
 ---
@@ -72,7 +73,7 @@ mi_proyecto/
 │                             estadisticas, presupuestos, espacios, perfil
 ├── .streamlit/config.toml ← tema (colores) de Streamlit
 ├── wsgi.py                ← entrada del backend al publicarlo
-├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _compartidos, _ahorrado, _disponible
+├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _presupuestos, _ahorrado, _disponible, _extra
 └── docs/                  ← diseno.md y publicar.md
 ```
 
@@ -84,10 +85,7 @@ mi_proyecto/
 | POST | `/api/login` · `/api/logout` | iniciar / cerrar sesión |
 | GET · PATCH | `/api/yo` | ver mis datos · cambiar frecuencia y capacidad |
 | GET | `/api/categorias` | lista de categorías (pública) |
-| GET · POST | `/api/espacios` | mis espacios · crear uno compartido |
-| GET · PATCH | `/api/espacios/<id>` | detalle con integrantes · renombrar, capacidad del grupo (dueño) |
-| POST | `/api/espacios/<id>/miembros` | agregar integrante por email (dueño) |
-| DELETE | `/api/espacios/<id>/miembros/<uid>` | sacar a alguien (dueño) o salirse |
+| GET | `/api/espacios` | mi espacio personal (una lista de uno) |
 | GET | `/api/espacios/<id>/movimientos` | todos los movimientos, para las estadísticas |
 | GET · POST | `/api/espacios/<id>/objetivos` | listar · crear propósito (ahorro o pago) |
 | PUT | `/api/espacios/<id>/prioridades` | reordenar `{"orden": [ids]}` |
@@ -95,8 +93,9 @@ mi_proyecto/
 | POST | `/api/objetivos/<id>/movimientos` | aporte, retiro o corrección |
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
-| DELETE | `/api/objetivos/<id>` | borra un propósito **para siempre**, con sus movimientos y presupuesto (dueño del espacio o quien lo creó) |
-| POST | `/api/espacios/<id>/plan/sobrante` | lo que sobró del período (ya cumplido): `{"destino": "disponible"}` o el id de un ahorro sin fecha. Una vez por período, solo en el espacio personal |
+| DELETE | `/api/objetivos/<id>` | borra un propósito **para siempre**, con sus movimientos y presupuesto |
+| POST | `/api/espacios/<id>/plan/sobrante` | lo que sobró del período (ya cumplido): `{"destino": "disponible"}` o el id de un ahorro sin fecha. Una vez por período |
+| POST | `/api/espacios/<id>/extra` | "🎁 Me llegó plata extra": `{"origen", "montos": {id: monto}, "disponible", "nota", "vista_previa"}`. Con `vista_previa: true` solo calcula el efecto |
 | POST | `/api/espacios/<id>/plan/registrar` | botón "Ahorrado": `completo`, `prioridad` (con `monto`) o `manual` (con `montos`) |
 | GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
 | PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
@@ -141,17 +140,12 @@ El cliente envía el token en `headers={"Authorization": "Bearer <token>"}`.
 |---|---|---|
 | id | entero | |
 | nombre | texto | "Mi espacio", "Viaje a Brasil con Ana" |
-| tipo | texto | `individual` o `compartido` |
+| tipo | texto | `individual` (el valor `compartido` quedó de una versión anterior) |
 | creado_por | → usuarios.id | |
 | creado_en | fecha-hora | |
-| capacidad | entero | solo compartidos: cuánto aparta el grupo por período (opcional) |
-| frecuencia | texto | solo compartidos: `semanal` o `mensual` |
+| capacidad · frecuencia | | sin uso (eran de los espacios compartidos) |
 
-Un espacio individual usa la capacidad y frecuencia de su dueño (tabla `usuarios`).
-
-**Quién puede qué**: cualquier miembro ve, crea propósitos, aporta y ordena
-prioridades. Solo el dueño renombra, cambia la capacidad del grupo y agrega o saca
-integrantes (si no, 403). Un integrante puede salirse; sus aportes se quedan.
+El plan usa la capacidad y frecuencia de la persona (tabla `usuarios`).
 
 ### miembros  *(tabla puente usuarios ↔ espacios)*
 | campo | tipo | notas |
@@ -161,7 +155,8 @@ integrantes (si no, 403). Un integrante puede salirse; sus aportes se quedan.
 | rol | texto | `dueno` o `integrante` |
 | unido_en | fecha-hora | |
 
-Un espacio individual tiene exactamente 1 miembro (el dueño).
+Cada espacio tiene exactamente 1 miembro (su dueño). La tabla sigue porque todas las
+rutas revisan el permiso con ella (ver "La regla de permisos").
 
 ### objetivos
 | campo | tipo | notas |
@@ -206,6 +201,7 @@ primer movimiento (tipo `aporte`).
 | fecha | fecha | cuándo ocurrió |
 | descripcion | texto | opcional (obligatoria en correcciones) |
 | corrige_a | → movimientos.id | opcional: qué movimiento se está corrigiendo |
+| origen | texto | solo plata extra: `bono`, `aguinaldo`, `regalo`, `venta` u `otro`. Vacío = ahorro normal |
 | creado_en | fecha-hora | cuándo se registró (auditoría) |
 
 **Reglas**
@@ -216,11 +212,9 @@ primer movimiento (tipo `aporte`).
 - `saldo = Σ aportes − Σ retiros + Σ correcciones`.
 - Un retiro o corrección no puede dejar el saldo en negativo.
 
-> **Cambio respecto al diseño original**: se pensó una tabla `plan_aportes` con el
-> compromiso de cada integrante. Se reemplazó por algo más simple: el espacio
-> compartido tiene **una capacidad del grupo** y el planificador funciona igual que
-> en un espacio personal. Lo que aportó cada persona se ve en las estadísticas
-> (cada movimiento guarda `usuario_id`).
+> **Cambio respecto al diseño original**: se pensó ahorrar en grupo (espacios
+> compartidos con integrantes). Se construyó y después se quitó para que la app sea
+> simple y para una sola persona.
 
 ### presupuesto_items
 | campo | tipo | notas |
@@ -269,8 +263,9 @@ fecha límite y, si es pago, el vencimiento de cada cuota), la `capacidad` y la
   Lo que ya se aportó en el período actual se descuenta (el plan del mes no cambia
   al aportar: solo baja lo **pendiente**). El monto inicial de un propósito no cuenta
   como aporte del período.
-- En un espacio compartido, el total del período se divide en **partes iguales**
-  entre los integrantes (`por_persona`, redondeado hacia arriba).
+- La **plata extra** (movimientos con `origen`) tampoco cuenta como aporte del
+  período: sube el saldo, así el propósito termina antes o pide menos más adelante,
+  pero lo que había que apartar este mes sigue pendiente.
 - Sin capacidad definida, cada uno recibe lo que pide: así se ve cuánto haría falta.
 
 **Cuánto pide cada propósito en un período**
@@ -298,6 +293,14 @@ que escribe ella misma (`PATCH /api/yo`). Cuando el período ya está cumplido y
 disponible. La tabla `sobrantes` guarda a dónde se fue (UNIQUE por espacio y período).
 Inicio muestra arriba: **total disponible**, **total ahorrado** (saldo de los ahorros) y
 **total deuda** (lo que falta pagar de los pagos en cuotas).
+
+**Botón "🎁 Me llegó plata extra"** (`/extra`). Para un bono, aguinaldo, regalo o venta.
+La persona dice cuánto llegó, de dónde, y a dónde va: por prioridad (llena el propósito
+más importante y sigue con el siguiente), a un propósito, repartido a mano o a su
+disponible. Antes de guardar ve el efecto: la ruta con `vista_previa` corre el
+planificador dos veces (antes y después de sumar) y devuelve la fecha estimada y lo que
+pide cada propósito este período. En Análisis, la torta "origen" separa el ahorro del
+plan, lo que ya se tenía (monto inicial) y cada tipo de plata extra.
 
 **Botón "Ahorrado"** (`/plan/registrar`): guarda como aportes lo pendiente del período.
 - `completo`: se apartó todo lo que decía el plan.
@@ -344,7 +347,7 @@ Cada etapa termina con algo que funciona y se puede probar.
 5. **Planificador por prioridad y simulador** (Python puro + tests): el corazón de la app.
 6. **Frontend Streamlit conectado**: login, crear propósitos, ordenar prioridades, ver el plan, registrar movimientos.
 7. **Dashboard y estadísticas** con pandas y Plotly.
-8. **Espacios compartidos**: agregar integrante por email, aportes por persona, capacidad del grupo.
+8. **Espacios compartidos** (se quitaron después: la app quedó para una sola persona).
 9. **Presupuestos**: ítems por categoría, gastos reales, comparación.
 10. **Diseño y publicación**: estilos, y guía para publicar en PythonAnywhere (backend,
     SQLite persistente) y Streamlit Community Cloud (frontend). Ver `docs/publicar.md`.
@@ -359,11 +362,11 @@ solo crear las cuentas y subirlo (pasos manuales en `docs/publicar.md`).
 | Semana | Tema | Dónde aparece |
 |---|---|---|
 | 1–2 | Modularización, `pathlib`, anotaciones, git | Estructura del proyecto, ruta a la base de datos, tipos en funciones |
-| 3 | `namedtuple`, `defaultdict`, sets | Aportes por integrante, IDs de miembros |
+| 3 | `namedtuple`, `defaultdict`, sets | Montos por propósito, IDs válidos al repartir |
 | 4 | Herencia, polimorfismo, clases abstractas, `@property`, decoradores, UML | `Movimiento` abstracto → `Aporte` / `Retiro` / `Correccion`; `saldo` como property; `@requiere_login` |
 | 5 | Excepciones personalizadas, iteradores, generadores | `SaldoInsuficiente`, `Prohibido`, `Conflicto` → códigos HTTP |
 | 8 | Funciones puras, generadores, `itertools` | Planificador por prioridad (generador infinito de períodos y motor con estado), simulador |
-| 9 | Race conditions, `Lock` | Retiros simultáneos en espacios compartidos |
+| 9 | Race conditions, `Lock` | Dos pestañas guardando a la vez (`BEGIN IMMEDIATE`) |
 | 10 | JSON, HTTP, Flask, requests | Todo el servidor y la comunicación con Streamlit |
 | 11 | Bytes, encoding | Hash de contraseñas con `hashlib`, tokens con `secrets` |
 | 13–14 | Separación front-end / back-end | Streamlit muestra, Flask decide |

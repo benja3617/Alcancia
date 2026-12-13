@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from frontend import api
-from frontend.comun import (GRIS, MESES, SERIES, TINTA, TIPO_MOVIMIENTO, colores_por_id, dinero,
+from frontend.comun import (GRIS, MESES, ORIGENES, SERIES, TINTA, TIPO_MOVIMIENTO, colores_por_id, dinero,
                             espacio_actual, estilo, grafico)
 
 
@@ -28,6 +28,11 @@ def mostrar() -> None:
     df = pd.DataFrame(movimientos)
     df["fecha"] = pd.to_datetime(df["fecha"])
     df["mes"] = df["fecha"].dt.to_period("M").dt.to_timestamp()  # 2027-02-14 → 2027-02-01
+    if "origen" not in df:  # por si el servidor aún no lo manda
+        df["origen"] = None
+    # Plata extra: de dónde vino. Lo demás es lo que apartaste según tu plan.
+    df["de_donde"] = df["origen"].map(ORIGENES).fillna("🐷 Ahorro del plan")
+    df.loc[df["descripcion"] == "Monto inicial", "de_donde"] = "💰 Ya lo tenía"  # al crear el propósito
 
     c1, c2 = st.columns([2, 1])
     nombres = sorted(df["objetivo"].unique())
@@ -70,9 +75,14 @@ def mostrar() -> None:
     # ---------------- Torta: a qué se fue el dinero ----------------
     with der:
         st.subheader("¿A qué se fue tu dinero?")
-        vista = st.segmented_control("Ver por", ["propósito", "categoría"], default="propósito", required=True,
-                                     label_visibility="collapsed")
-        if vista == "propósito":
+        vista = st.segmented_control("Ver por", ["propósito", "categoría", "origen"], default="propósito",
+                                     required=True, label_visibility="collapsed")
+        if vista == "origen":
+            # Solo lo que entró (aportes): ¿cuánto fue ahorro normal y cuánto plata extra?
+            montos = df[df["tipo"] == "aporte"].groupby("de_donde")["monto"].sum()
+            orden = ["🐷 Ahorro del plan", "💰 Ya lo tenía", *ORIGENES.values()]  # color fijo por origen
+            color_de = {n: SERIES[orden.index(n)] for n in montos.index}
+        elif vista == "propósito":
             montos = df.groupby("objetivo")["efecto"].sum()
             ids = {o["nombre"]: o["id"] for o in objetivos}
             paleta = colores_por_id(list(ids.values()))
@@ -110,29 +120,14 @@ def mostrar() -> None:
                               margin=dict(l=8, r=8, t=8, b=8))
             grafico(fig)
 
-    # ---------------- Por persona (solo compartidos) ----------------
-    if espacio["tipo"] == "compartido":
-        st.subheader("¿Quién aportó cuánto?")
-        por_persona = (df[df["tipo"] == "aporte"].groupby("usuario")["monto"].sum()
-                       .sort_values(ascending=False))
-        total = por_persona.sum()
-        tabla = pd.DataFrame({
-            "Persona": por_persona.index,
-            "Aportado": [dinero(int(v)) for v in por_persona.values],
-            "Porcentaje": [v / total for v in por_persona.values],
-        })
-        st.dataframe(tabla, hide_index=True, column_config={
-            "Porcentaje": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
-        })
-
     # ---------------- Tabla ----------------
     with st.expander("Todos los movimientos"):
         tabla = df.sort_values("fecha", ascending=False).copy()
         tabla["tipo"] = tabla["tipo"].map(TIPO_MOVIMIENTO)
         tabla["fecha"] = tabla["fecha"].dt.strftime("%d-%m-%Y")
         tabla["efecto"] = tabla["efecto"].map(lambda v: dinero(int(v)))
-        st.dataframe(tabla[["fecha", "objetivo", "tipo", "efecto", "usuario", "descripcion"]], hide_index=True,
+        st.dataframe(tabla[["fecha", "objetivo", "tipo", "efecto", "de_donde", "descripcion"]], hide_index=True,
                      column_config={"fecha": "Fecha", "objetivo": "Propósito", "tipo": "Tipo", "efecto": "Monto",
-                                    "usuario": "Quién", "descripcion": "Descripción"})
-        st.download_button("⬇️ Descargar CSV", df.drop(columns=["mes"]).to_csv(index=False).encode("utf-8"),
+                                    "de_donde": "De dónde", "descripcion": "Descripción"})
+        st.download_button("⬇️ Descargar CSV", df.drop(columns=["mes", "de_donde"]).to_csv(index=False).encode("utf-8"),
                            file_name="movimientos.csv", mime="text/csv")

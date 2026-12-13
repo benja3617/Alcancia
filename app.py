@@ -5,7 +5,7 @@ Ejecutar desde mi_proyecto (con el backend ya corriendo en otra terminal):
 
 Streamlit vuelve a ejecutar ESTE archivo completo cada vez que la persona toca
 algo (un botón, un campo). Lo que debe sobrevivir entre ejecuciones (el token,
-el espacio elegido) se guarda en st.session_state, que es un diccionario.
+tu espacio) se guarda en st.session_state, que es un diccionario.
 """
 
 import streamlit as st
@@ -27,36 +27,22 @@ if "token" not in st.session_state:
     st.stop()
 
 
-# ---------------- Con sesión: elegir espacio y navegar ----------------
-def elegir_espacio() -> None:
+# ---------------- Con sesión: cargar el espacio personal y navegar ----------------
+def cargar_espacio() -> None:
     try:
-        espacios = api.get("/api/espacios")
+        espacios = api.get("/api/espacios")  # una lista con el espacio personal
     except api.ErrorAPI as e:
         st.error(e.mensaje)
         if "token" not in st.session_state:  # la sesión expiró
             st.button("Ir al ingreso")
         st.stop()
-
-    por_id = {e["id"]: e for e in espacios}
-    elegido = st.session_state.get("espacio_id")
-    if elegido not in por_id:
-        elegido = espacios[0]["id"]
-
-    def etiqueta(id_: int) -> str:
-        e = por_id[id_]
-        if e["tipo"] == "individual":
-            return f"🙋 {e['nombre']}"
-        return f"👥 {e['nombre']} · {e['integrantes']}"
-
+    st.session_state["espacio"] = espacios[0]
+    st.session_state["espacio_id"] = espacios[0]["id"]
     with st.sidebar:
         st.markdown(f"### 🐷 Alcancía\nHola, **{st.session_state['usuario']['nombre']}**")
-        espacio_id = st.selectbox("Espacio", list(por_id), index=list(por_id).index(elegido),
-                                  format_func=etiqueta)
-    st.session_state["espacio_id"] = espacio_id
-    st.session_state["espacio"] = por_id[espacio_id]
 
 
-elegir_espacio()
+cargar_espacio()
 
 paginas = [
     st.Page("frontend/paginas/inicio.py", title="Inicio", icon="🏠", default=True),

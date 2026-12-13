@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS movimientos (
     fecha       TEXT    NOT NULL,
     descripcion TEXT,
     corrige_a   INTEGER REFERENCES movimientos(id),
+    -- Plata extra (fuera del plan): de dónde vino. NULL = ahorro normal
+    origen      TEXT    CHECK (origen IN ('bono', 'aguinaldo', 'regalo', 'venta', 'otro')),
     creado_en   TEXT    NOT NULL DEFAULT (datetime('now')),
     -- aportes y retiros siempre positivos; una corrección puede ser + o -, pero no 0
     CHECK (
@@ -155,6 +157,7 @@ COLUMNAS_NUEVAS = [
      "TEXT NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))"),
     ("objetivos", "aporte_periodo", "INTEGER CHECK (aporte_periodo > 0)"),
     ("usuarios", "disponible", "INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0)"),
+    ("movimientos", "origen", "TEXT CHECK (origen IN ('bono', 'aguinaldo', 'regalo', 'venta', 'otro'))"),
 ]
 
 

@@ -11,36 +11,25 @@ from frontend.comun import FRECUENCIA, avisar, dinero, fecha_corta
 
 # ---------------- Capacidad ----------------
 def capacidad(espacio: dict, plan: dict) -> None:
-    """Cuánto se puede apartar por período: la persona (espacio propio) o el grupo (compartido)."""
-    compartido = espacio["tipo"] == "compartido"
-    puede_editar = not compartido or espacio["rol"] == "dueno"
-    quien = "el grupo puede" if compartido else "puedes"
-    st.markdown(f"**¿Cuánto {quien} apartar?**")
+    """Cuánto puedes apartar por período (es lo mismo que se edita en Cuenta)."""
+    st.markdown("**¿Cuánto puedes apartar?**")
     frecuencia = st.selectbox("Cada", ["mensual", "semanal"], index=["mensual", "semanal"].index(plan["frecuencia"]),
-                              format_func=FRECUENCIA.get, disabled=not puede_editar)
-    sin_definir = st.checkbox("Aún no lo sé", value=plan["capacidad"] is None, disabled=not puede_editar)
-    monto = st.number_input("Monto", min_value=0, step=10000, value=plan["capacidad"] or 0,
-                            disabled=sin_definir or not puede_editar)
-    if st.button("Guardar", width="stretch", disabled=not puede_editar):
-        datos = {"capacidad": None if sin_definir else int(monto), "frecuencia": frecuencia}
+                              format_func=FRECUENCIA.get)
+    sin_definir = st.checkbox("Aún no lo sé", value=plan["capacidad"] is None)
+    monto = st.number_input("Monto", min_value=0, step=10000, value=plan["capacidad"] or 0, disabled=sin_definir)
+    if st.button("Guardar", width="stretch"):
         try:
-            if compartido:
-                api.patch(f"/api/espacios/{espacio['id']}", datos)
-            else:
-                api.patch("/api/yo", datos)
+            api.patch("/api/yo", {"capacidad": None if sin_definir else int(monto), "frecuencia": frecuencia})
         except api.ErrorAPI as e:
             st.error(e.mensaje)
         else:
             avisar("Capacidad guardada: el plan se recalculó")
             st.rerun()
-    if compartido and not puede_editar:
-        st.caption("Solo el dueño del espacio cambia la capacidad del grupo.")
 
 
 # ---------------- Mes a mes ----------------
 def mes_a_mes(espacio: dict, plan: dict, objetivos: list[dict]) -> None:
     """La tabla período por período (lo que antes era el gráfico de barras)."""
-    compartido = espacio["tipo"] == "compartido" and plan["integrantes"] > 1
     unidad = FRECUENCIA[plan["frecuencia"]]
     con_plazo = {o["id"] for o in objetivos if o["tipo"] == "pago" or o["fecha_limite"] or o["aporte_periodo"]}
     filas = []
@@ -51,8 +40,6 @@ def mes_a_mes(espacio: dict, plan: dict, objetivos: list[dict]) -> None:
             fila[a["nombre"]] = dinero(a["asignado"]) + (" ⚠️" if atrasado else "")
         fila["Total"] = dinero(p["total_asignado"])
         fila["Sobra"] = dinero(p["sobrante"]) if p["sobrante"] is not None else "—"
-        if compartido:
-            fila["Por persona"] = dinero(p["por_persona"])
         filas.append(fila)
     st.dataframe(pd.DataFrame(filas).fillna("—"), hide_index=True)
     st.caption(f"⚠️ = recibió menos de lo que necesitaba para ir al día. El primer {unidad} "

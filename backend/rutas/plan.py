@@ -31,24 +31,14 @@ MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto
 
 
 def _cargar(conexion, espacio_id: int) -> dict:
-    """Todo lo que necesita el planificador, leído con permiso.
-
-    - Espacio individual: capacidad y frecuencia de la persona (PATCH /api/yo).
-    - Espacio compartido: las del grupo, guardadas en el espacio (PATCH /api/espacios/<id>).
-    """
-    espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
+    """Todo lo que necesita el planificador, leído con permiso: los propósitos activos
+    del espacio y la capacidad y frecuencia de la persona (PATCH /api/yo)."""
+    cargar_espacio(conexion, g.usuario_id, espacio_id)
     objetivos = cargar_objetivos_activos(conexion, g.usuario_id, espacio_id)
-    if espacio["tipo"] == "compartido":
-        origen = espacio
-    else:
-        origen = conexion.execute(
-            "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
-        ).fetchone()
-    integrantes = conexion.execute(
-        "SELECT COUNT(*) FROM miembros WHERE espacio_id = ?", (espacio_id,)
-    ).fetchone()[0]
-    return {"objetivos": objetivos, "capacidad": origen["capacidad"],
-            "frecuencia": origen["frecuencia"], "integrantes": integrantes}
+    persona = conexion.execute(
+        "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
+    ).fetchone()
+    return {"objetivos": objetivos, "capacidad": persona["capacidad"], "frecuencia": persona["frecuencia"]}
 
 
 def _propositos(objetivos, frecuencia: str):
@@ -71,15 +61,9 @@ def _sobrante_usado(conexion, espacio_id: int, desde) -> dict | None:
             "destino": fila["nombre"] or "disponible"}
 
 
-def _armar(propositos, capacidad, frecuencia, desde, integrantes: int) -> dict:
-    """El plan listo para JSON, con la parte que le toca a cada integrante."""
-    plan = plan_completo(propositos, capacidad, frecuencia, desde)
-    plan["integrantes"] = integrantes
-    for periodo in plan["periodos"]:
-        # Partes iguales, redondeando hacia arriba para no quedar cortos
-        periodo["por_persona"] = -(-periodo["total_asignado"] // integrantes)
-        periodo["pendiente_por_persona"] = -(-periodo["total_pendiente"] // integrantes)
-    return plan
+def _armar(propositos, capacidad, frecuencia, desde) -> dict:
+    """El plan listo para JSON."""
+    return plan_completo(propositos, capacidad, frecuencia, desde)
 
 
 @bp.get("/api/espacios/<int:espacio_id>/plan")
@@ -90,7 +74,7 @@ def ver_plan(espacio_id: int):
         datos = _cargar(conexion, espacio_id)
         propositos, desde = _propositos(datos["objetivos"], datos["frecuencia"])
         usado = _sobrante_usado(conexion, espacio_id, desde)
-    plan = _armar(propositos, datos["capacidad"], datos["frecuencia"], desde, datos["integrantes"])
+    plan = _armar(propositos, datos["capacidad"], datos["frecuencia"], desde)
     plan["sobrante_usado"] = usado
     return jsonify(plan), 200
 
@@ -173,7 +157,7 @@ def simular_plan(espacio_id: int):
         for id_ in _leer_lista_de_ids(datos, "excluir", ids):
             del por_id[id_]
 
-    plan = _armar(list(por_id.values()), capacidad, frecuencia, desde, base["integrantes"])
+    plan = _armar(list(por_id.values()), capacidad, frecuencia, desde)
     plan["simulacion"] = True
     return jsonify(plan), 200
 
@@ -247,7 +231,7 @@ def registrar_ahorrado(espacio_id: int):
 
     # El plan nuevo ya considera estos aportes como "aportado este período"
     nuevos, desde = _propositos(base["objetivos"], base["frecuencia"])
-    plan = _armar(nuevos, base["capacidad"], base["frecuencia"], desde, base["integrantes"])
+    plan = _armar(nuevos, base["capacidad"], base["frecuencia"], desde)
     with transaccion() as conexion:
         plan["sobrante_usado"] = _sobrante_usado(conexion, espacio_id, desde)
     return jsonify({"registrados": registrados, "total": sum(montos.values()),
@@ -262,16 +246,13 @@ def usar_sobrante(espacio_id: int):
         {"destino": "disponible"}   ← se suma a la plata libre de la persona
         {"destino": 7}              ← a un ahorro sin fecha ("porque sí"); si le falta
                                       menos que el sobrante, el resto va al disponible
-    Solo una vez por período. Solo en el espacio personal (el disponible es de la persona).
+    Solo una vez por período.
     """
     datos = leer_json()
     destino = datos.get("destino")
 
     with transaccion(inmediata=True) as conexion:
         base = _cargar(conexion, espacio_id)
-        espacio = cargar_espacio(conexion, g.usuario_id, espacio_id)
-        if espacio["tipo"] != "individual":
-            raise OperacionInvalida("El sobrante se usa solo en tu espacio personal")
         propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
         if _sobrante_usado(conexion, espacio_id, desde):
             raise Conflicto("El sobrante de este período ya se usó")
@@ -315,3 +296,91 @@ def usar_sobrante(espacio_id: int):
                                       (g.usuario_id,)).fetchone()[0]
     return jsonify({"sobrante": sobrante, "al_objetivo": al_objetivo, "al_disponible": al_disponible,
                     "disponible": disponible}), 201
+
+
+# ---------------- Plata extra ----------------
+ORIGENES = {"bono": "Bono", "aguinaldo": "Aguinaldo", "regalo": "Regalo",
+            "venta": "Venta o trabajo extra", "otro": "Otro"}
+
+
+@bp.post("/api/espacios/<int:espacio_id>/extra")
+@requiere_login
+def plata_extra(espacio_id: int):
+    """"🎁 Me llegó plata extra": dinero que llegó fuera de lo normal (un bono, un regalo…).
+
+        {"origen": "bono",
+         "montos": {"3": 50000, "7": 20000},   ← a qué propósitos va (puede ser ninguno)
+         "disponible": 10000,                  ← lo que se suma a la plata libre (opcional)
+         "nota": "bono de invierno",           ← opcional
+         "vista_previa": true}                 ← true: solo calcula el efecto, no guarda nada
+
+    Lo que va a un propósito se guarda como aporte marcado con su origen. Por eso NO
+    cuenta como "lo que apartaste este período": lo del mes sigue pendiente igual, y el
+    propósito avanza más rápido (o pide menos en los meses que vienen).
+    """
+    datos = leer_json()
+    origen = leer_opcion(datos, "origen", tuple(ORIGENES))
+    nota = datos.get("nota")
+    if nota is not None and (not isinstance(nota, str) or len(nota.strip()) > 120):
+        raise OperacionInvalida("'nota' debe ser un texto de hasta 120 caracteres")
+    al_disponible = leer_entero(datos, "disponible", minimo=0, maximo=10**12, obligatorio=False) or 0
+    vista_previa = datos.get("vista_previa", False)
+    if not isinstance(vista_previa, bool):
+        raise OperacionInvalida("'vista_previa' debe ser true o false")
+
+    with transaccion(inmediata=True) as conexion:
+        base = _cargar(conexion, espacio_id)
+        objetivos = {o.id: o for o in base["objetivos"]}
+        montos = {}
+        for id_, valor in _ids_de_objeto(datos.get("montos", {}), "montos", set(objetivos)).items():
+            monto = leer_entero({"monto": valor}, "monto", minimo=0, maximo=10**12)
+            if monto > objetivos[id_].falta:
+                raise OperacionInvalida(f"A «{objetivos[id_].nombre}» le faltan solo "
+                                        f"${objetivos[id_].falta:,}".replace(",", "."))
+            if monto > 0:
+                montos[id_] = monto
+        if not montos and not al_disponible:
+            raise OperacionInvalida("Indica cuánto va a cada propósito o a tu disponible")
+
+        propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
+        if vista_previa:
+            return jsonify({"efectos": _efectos(propositos, montos, base, desde),
+                            "al_disponible": al_disponible}), 200
+
+        descripcion = f"Plata extra: {ORIGENES[origen]}" + (f" · {nota.strip()}" if nota and nota.strip() else "")
+        fecha = hoy().isoformat()
+        registrados = []
+        for id_, monto in montos.items():
+            aporte = Aporte(None, id_, g.usuario_id, monto, fecha, descripcion)
+            aporte.origen = origen
+            objetivos[id_].agregar(aporte)  # mismas reglas que un aporte normal
+            conexion.execute(
+                "INSERT INTO movimientos (objetivo_id, usuario_id, tipo, monto, fecha, descripcion, origen) "
+                "VALUES (?, ?, 'aporte', ?, ?, ?, ?)",
+                (id_, g.usuario_id, monto, fecha, descripcion, origen),
+            )
+            registrados.append({"id": id_, "nombre": objetivos[id_].nombre, "monto": monto})
+        if al_disponible:
+            conexion.execute("UPDATE usuarios SET disponible = disponible + ? WHERE id = ?",
+                             (al_disponible, g.usuario_id))
+        disponible = conexion.execute("SELECT disponible FROM usuarios WHERE id = ?",
+                                      (g.usuario_id,)).fetchone()[0]
+    return jsonify({"registrados": registrados, "total": sum(montos.values()) + al_disponible,
+                    "al_disponible": al_disponible, "disponible": disponible}), 201
+
+
+def _efectos(propositos, montos: dict[int, int], base: dict, desde) -> list[dict]:
+    """Para cada propósito que recibe plata: cuándo terminaba y cuánto pedía este período,
+    antes y después de sumarla."""
+    def resumen(lista) -> dict[int, dict]:
+        plan = plan_completo(lista, base["capacidad"], base["frecuencia"], desde)
+        este = {a["id"]: a["asignado"] for a in plan["periodos"][0]["asignaciones"]} if plan["periodos"] else {}
+        return {r["id"]: {"fecha_estimada": r["fecha_estimada"], "este_periodo": este.get(r["id"], 0)}
+                for r in plan["resumen"]}
+
+    antes = resumen(propositos)
+    # La plata extra sube el saldo pero no lo "aportado este período" (frozen: se crea uno nuevo)
+    despues = resumen([replace(p, saldo=p.saldo + montos.get(p.id, 0)) for p in propositos])
+    nombres = {p.id: p.nombre for p in propositos}
+    return [{"id": id_, "nombre": nombres[id_], "monto": monto,
+             "antes": antes.get(id_), "despues": despues.get(id_)} for id_, monto in montos.items()]

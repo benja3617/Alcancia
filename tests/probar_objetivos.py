@@ -47,7 +47,7 @@ def preparar():
     r = cliente.get("/api/espacios", headers=con_token(estado["ana"]))
     comprobar("Ana ve 1 espacio", len(r.get_json()), 1)
     comprobar("es su espacio personal", r.get_json()[0]["nombre"], "Mi espacio")
-    comprobar("Ana es dueña", r.get_json()[0]["rol"], "dueno")
+    comprobar("es su espacio personal", r.get_json()[0]["tipo"], "individual")
 
 
 @seccion

@@ -149,9 +149,6 @@ def casos_sin_sobrante():
           201, "Ahorrado completo")
     comprobar("entonces no sobra nada → 400", sobrante("Sara", esp, "disponible").status_code, 400)
 
-    grupo = datos(cliente.post("/api/espacios", headers=h("Sara"), json={"nombre": "Casa", "capacidad": 10000}),
-                  201, "crear espacio compartido")["id"]
-    comprobar("en un espacio compartido → 400", sobrante("Sara", grupo, "disponible").status_code, 400)
     comprobar("en el espacio de otra persona → 404",
               sobrante("Lucia", esp, "disponible").status_code, 404)
 

@@ -123,9 +123,11 @@ def proposito_desde_objetivo(objetivo, inicio_periodo: date | None = None) -> Pr
     aportado = 0
     if inicio_periodo is not None:
         desde = inicio_periodo.isoformat()  # las fechas ISO se pueden comparar como texto
-        # El monto inicial era dinero que ya se tenía: no es ahorro de este período
+        # El monto inicial era dinero que ya se tenía, y la plata extra llegó fuera del plan:
+        # ninguno de los dos es "lo que apartaste este período"
         aportado = sum(m.efecto for m in objetivo
-                       if str(m.fecha)[:10] >= desde and m.descripcion != MONTO_INICIAL)
+                       if str(m.fecha)[:10] >= desde and m.descripcion != MONTO_INICIAL
+                       and m.origen is None)
     comunes = dict(id=objetivo.id, nombre=objetivo.nombre, tipo=objetivo.tipo,
                    prioridad=objetivo.prioridad, monto_meta=objetivo.monto_meta,
                    saldo=objetivo.saldo, fecha_limite=objetivo.fecha_limite,

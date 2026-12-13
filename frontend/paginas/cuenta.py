@@ -1,12 +1,8 @@
-"""Cuenta: tus datos y preferencias, y los espacios que compartes con otras personas."""
+"""Cuenta: tus datos, cada cuánto recibes tu dinero, cuánto puedes apartar y cerrar sesión."""
 
 import streamlit as st
 
-from frontend.secciones import espacios, perfil
+from frontend.secciones import perfil
 
 st.title("⚙️ Cuenta")
-pestana_perfil, pestana_espacios = st.tabs(["🙋 Mi cuenta", "👥 Espacios compartidos"])
-with pestana_perfil:
-    perfil.mostrar()
-with pestana_espacios:
-    espacios.mostrar()
+perfil.mostrar()

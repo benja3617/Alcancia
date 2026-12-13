@@ -16,7 +16,7 @@ def mostrar() -> None:
     st.markdown(f"**{yo['nombre']}** · {yo['email']}")
 
     with st.form("preferencias"):
-        st.markdown("**¿Cómo planificas tu espacio personal?**")
+        st.markdown("**¿Cómo planificas tus ahorros?**")
         frecuencia = st.radio("Recibo mi dinero", ["mensual", "semanal"], horizontal=True,
                               index=["mensual", "semanal"].index(yo["frecuencia"]),
                               format_func=lambda f: f"cada {FRECUENCIA[f]}")

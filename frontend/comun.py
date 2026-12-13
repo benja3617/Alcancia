@@ -68,7 +68,7 @@ def mostrar_aviso_pendiente() -> None:
 
 
 def espacio_actual() -> dict:
-    """El espacio elegido en la barra lateral (lo deja listo app.py)."""
+    """Tu espacio personal, donde viven tus propósitos (lo deja listo app.py)."""
     return st.session_state["espacio"]
 
 
@@ -107,3 +107,8 @@ def grafico(fig: go.Figure) -> None:
 
 def error(e) -> None:
     st.error(e.mensaje, icon="⚠️")
+
+
+# Plata extra: de dónde vino (las mismas claves que acepta el servidor)
+ORIGENES = {"regalo": "🎁 Regalo", "bono": "💼 Bono", "aguinaldo": "🎄 Aguinaldo",
+            "venta": "🛍️ Venta o pega", "otro": "✨ Otro"}

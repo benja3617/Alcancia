@@ -1,5 +1,5 @@
 """Pruebas de los ajustes al plan: ahorro sin fecha con monto propio, períodos de
-calendario, el botón "Ahorrado" y la parte de cada integrante.
+calendario y el botón "Ahorrado".
 
 Ejecutar desde mi_proyecto con:  python -m tests.probar_ahorrado
 """
@@ -123,12 +123,13 @@ def plan_de_calendario():
     estado["pendiente_inicial"] = plan["periodos"][0]["total_pendiente"]
 
     # El monto inicial es dinero que ya se tenía: no cuenta como "aportado este mes"
-    otro = datos(cliente.post("/api/espacios", headers=h("Ana"), json={"nombre": "Prueba", "capacidad": 50000}),
-                 201, "espacio de prueba")["id"]
-    cliente.post(f"/api/espacios/{otro}/objetivos", headers=h("Ana"), json={
+    # (lo prueba Bruno en su propio espacio, para no mezclarlo con los propósitos de Ana)
+    otro = cliente.get("/api/espacios", headers=h("Bruno")).get_json()[0]["id"]
+    cliente.patch("/api/yo", headers=h("Bruno"), json={"capacidad": 50000})
+    cliente.post(f"/api/espacios/{otro}/objetivos", headers=h("Bruno"), json={
         "tipo": "ahorro", "nombre": "Con inicial", "monto_meta": 300000, "monto_inicial": 100000,
         "fecha_limite": (hoy() + timedelta(days=150)).isoformat()})
-    inicial = datos(cliente.get(f"/api/espacios/{otro}/plan", headers=h("Ana")), 200, "plan con inicial")
+    inicial = datos(cliente.get(f"/api/espacios/{otro}/plan", headers=h("Bruno")), 200, "plan con inicial")
     comprobar("el monto inicial no cuenta como aportado este mes",
               inicial["periodos"][0]["asignaciones"][0]["aportado"], 0)
     comprobar("al comienzo, todo lo asignado está pendiente",
@@ -193,24 +194,6 @@ def ahorrado_manual():
               cliente.post(url, headers=h("Bruno"), json={"modo": "completo"}).status_code, 404)
 
 
-@seccion
-def por_persona():
-    """Espacio compartido: total y parte de cada integrante"""
-    casa = datos(cliente.post("/api/espacios", headers=h("Ana"), json={"nombre": "Casa", "capacidad": 90001}),
-                 201, "crear casa")["id"]
-    cliente.post(f"/api/espacios/{casa}/miembros", headers=h("Ana"), json={"email": "bruno@ahorro.cl"})
-    cliente.post(f"/api/espacios/{casa}/objetivos", headers=h("Bruno"), json={
-        "tipo": "ahorro", "nombre": "Sillón", "monto_meta": 900010, "aporte_periodo": 90001})
-    plan = datos(cliente.get(f"/api/espacios/{casa}/plan", headers=h("Bruno")), 200, "plan casa")
-    primero = plan["periodos"][0]
-    comprobar("2 integrantes", plan["integrantes"], 2)
-    comprobar("total del grupo este mes", primero["total_asignado"], 90001)
-    comprobar("a cada uno le toca la mitad, redondeado hacia arriba", primero["por_persona"], 45001)
-
-    personal = cliente.get(f"/api/espacios/{estado['esp']}/plan", headers=h("Ana")).get_json()
-    comprobar("en el espacio personal, 1 integrante", personal["integrantes"], 1)
-
-
 if __name__ == "__main__":
     calendario()
     sin_fecha_con_monto()
@@ -220,5 +203,4 @@ if __name__ == "__main__":
     ahorrado_por_prioridad()
     ahorrado_completo()
     ahorrado_manual()
-    por_persona()
     resumen()

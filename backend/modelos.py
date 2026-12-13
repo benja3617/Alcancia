@@ -17,6 +17,8 @@ class Movimiento(ABC):
 
     # Atributo de clase: cada subclase lo redefine ("aporte", "retiro", "correccion")
     tipo: str = ""
+    # Plata extra: de dónde vino ("bono", "regalo"…). None = ahorro normal del plan
+    origen: str | None = None
 
     def __init__(self, id, objetivo_id, usuario_id, monto, fecha, descripcion=None):
         self.id = id
@@ -42,6 +44,7 @@ class Movimiento(ABC):
             "efecto": self.efecto,
             "fecha": self.fecha,
             "descripcion": self.descripcion,
+            "origen": self.origen,
         }
 
     def __repr__(self) -> str:
@@ -107,7 +110,10 @@ def movimiento_desde_fila(fila) -> Movimiento:
     }
     if clase is Correccion:
         datos["corrige_a"] = fila["corrige_a"]
-    return clase(**datos)
+    movimiento = clase(**datos)
+    # .keys(): sirve igual para filas de sqlite3 y para diccionarios de prueba antiguos
+    movimiento.origen = fila["origen"] if "origen" in fila.keys() else None
+    return movimiento
 
 
 class Objetivo:
