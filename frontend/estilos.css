@@ -8,3 +8,9 @@
 }
 [data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
 h4 { margin-bottom: 0 !important; padding-bottom: 0 !important; }
+
+/* La cifra grande de Inicio: cuánto te queda este mes */
+.cuadre { padding: 0.4rem 0 0.2rem 0; }
+.cuadre-titulo { font-size: 1rem; color: #666666; }
+.cuadre-monto { font-size: 3rem; font-weight: 700; line-height: 1.1; }
+.cuadre-sub { font-size: 0.95rem; color: #666666; }

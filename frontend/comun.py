@@ -112,3 +112,10 @@ def error(e) -> None:
 # Plata extra: de dónde vino (las mismas claves que acepta el servidor)
 ORIGENES = {"regalo": "🎁 Regalo", "bono": "💼 Bono", "aguinaldo": "🎄 Aguinaldo",
             "venta": "🛍️ Venta o pega", "otro": "✨ Otro"}
+# "Me entró plata": lo mismo, más el pago normal de un trabajo o una boleta
+ORIGENES_INGRESO = {"pago": "🧾 Pago o boleta", **ORIGENES}
+
+FRECUENCIA_GASTO = {"mensual": "Mensual", "bimestral": "Cada 2 meses", "trimestral": "Cada 3 meses",
+                    "semestral": "Cada 6 meses", "anual": "Una vez al año"}
+MESES_LARGOS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+                "septiembre", "octubre", "noviembre", "diciembre"]

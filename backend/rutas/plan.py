@@ -11,15 +11,18 @@ Los períodos son de calendario: el plan empieza el día 1 del mes (o el lunes d
 semana) y descuenta lo que ya se aportó desde ese día.
 """
 
+import calendar
 from dataclasses import replace
 
 from flask import Blueprint, g, jsonify
 
 from backend.db import transaccion
-from backend.excepciones import Conflicto, OperacionInvalida
+from backend.excepciones import OperacionInvalida
 from backend.fechas import hoy, inicio_periodo
-from backend.modelos import Aporte
+from backend.modelos import MONTO_INICIAL, Aporte
+from backend.cuadre import clave_mes
 from backend.permisos import cargar_espacio, cargar_objetivos_activos
+from backend.rutas.cuadre import calendario, capacidad_de, registrar_ingreso
 from backend.planificador import plan_completo, planificar, proposito_desde_objetivo
 from backend.seguridad import requiere_login
 from backend.validaciones import leer_entero, leer_fecha, leer_json, leer_opcion
@@ -32,33 +35,21 @@ MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto
 
 def _cargar(conexion, espacio_id: int) -> dict:
     """Todo lo que necesita el planificador, leído con permiso: los propósitos activos
-    del espacio y la capacidad y frecuencia de la persona (PATCH /api/yo)."""
+    del espacio, la frecuencia de la persona y su capacidad CALCULADA con el cuadre
+    (ingreso esperado − gastos fijos, por el % que elige; ver backend/cuadre.py)."""
     cargar_espacio(conexion, g.usuario_id, espacio_id)
     objetivos = cargar_objetivos_activos(conexion, g.usuario_id, espacio_id)
-    persona = conexion.execute(
-        "SELECT capacidad, frecuencia FROM usuarios WHERE id = ?", (g.usuario_id,)
-    ).fetchone()
-    return {"objetivos": objetivos, "capacidad": persona["capacidad"], "frecuencia": persona["frecuencia"]}
+    frecuencia = conexion.execute("SELECT frecuencia FROM usuarios WHERE id = ?",
+                                  (g.usuario_id,)).fetchone()["frecuencia"]
+    cuadre = capacidad_de(conexion, g.usuario_id, frecuencia)
+    return {"objetivos": objetivos, "capacidad": cuadre["capacidad"], "frecuencia": frecuencia,
+            "cuadre": cuadre}
 
 
 def _propositos(objetivos, frecuencia: str):
     """Los PropositoPlan y el día en que empieza el período actual."""
     desde = inicio_periodo(hoy(), frecuencia)
     return [proposito_desde_objetivo(o, desde) for o in objetivos], desde
-
-
-def _sobrante_usado(conexion, espacio_id: int, desde) -> dict | None:
-    """Si el sobrante de este período ya se usó: cuánto y a dónde (None si no)."""
-    fila = conexion.execute(
-        "SELECT s.monto, s.objetivo_id, o.nombre FROM sobrantes s "
-        "LEFT JOIN objetivos o ON o.id = s.objetivo_id "
-        "WHERE s.espacio_id = ? AND s.periodo_inicio = ?",
-        (espacio_id, desde.isoformat()),
-    ).fetchone()
-    if fila is None:
-        return None
-    return {"monto": fila["monto"], "objetivo_id": fila["objetivo_id"],
-            "destino": fila["nombre"] or "disponible"}
 
 
 def _armar(propositos, capacidad, frecuencia, desde) -> dict:
@@ -73,9 +64,7 @@ def ver_plan(espacio_id: int):
     with transaccion() as conexion:
         datos = _cargar(conexion, espacio_id)
         propositos, desde = _propositos(datos["objetivos"], datos["frecuencia"])
-        usado = _sobrante_usado(conexion, espacio_id, desde)
     plan = _armar(propositos, datos["capacidad"], datos["frecuencia"], desde)
-    plan["sobrante_usado"] = usado
     return jsonify(plan), 200
 
 
@@ -232,70 +221,8 @@ def registrar_ahorrado(espacio_id: int):
     # El plan nuevo ya considera estos aportes como "aportado este período"
     nuevos, desde = _propositos(base["objetivos"], base["frecuencia"])
     plan = _armar(nuevos, base["capacidad"], base["frecuencia"], desde)
-    with transaccion() as conexion:
-        plan["sobrante_usado"] = _sobrante_usado(conexion, espacio_id, desde)
     return jsonify({"registrados": registrados, "total": sum(montos.values()),
                     "sobrante": sobrante, "plan": plan}), 201
-
-
-@bp.post("/api/espacios/<int:espacio_id>/plan/sobrante")
-@requiere_login
-def usar_sobrante(espacio_id: int):
-    """Lo que sobró este período, ya apartado todo lo del plan, se va a un lugar:
-
-        {"destino": "disponible"}   ← se suma a la plata libre de la persona
-        {"destino": 7}              ← a un ahorro sin fecha ("porque sí"); si le falta
-                                      menos que el sobrante, el resto va al disponible
-    Solo una vez por período.
-    """
-    datos = leer_json()
-    destino = datos.get("destino")
-
-    with transaccion(inmediata=True) as conexion:
-        base = _cargar(conexion, espacio_id)
-        propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
-        if _sobrante_usado(conexion, espacio_id, desde):
-            raise Conflicto("El sobrante de este período ya se usó")
-        actual = next(planificar(propositos, base["capacidad"], base["frecuencia"], desde), None)
-        if base["capacidad"] is None:
-            raise OperacionInvalida("Primero indica cuánto puedes apartar por período")
-        if actual is not None and any(actual.pendiente(i) for i in actual.pedido):
-            raise OperacionInvalida("Primero aparta lo que pide el plan (botón 💰 Ahorrado)")
-        sobrante = actual.sobrante if actual is not None else base["capacidad"]
-        if not sobrante:
-            raise OperacionInvalida("Este período no sobró nada")
-
-        al_objetivo, objetivo = 0, None
-        if destino != "disponible":
-            if isinstance(destino, bool) or not isinstance(destino, int):
-                raise OperacionInvalida("'destino' debe ser \"disponible\" o el id de un ahorro sin fecha")
-            objetivo = next((o for o in base["objetivos"] if o.id == destino), None)
-            if objetivo is None or objetivo.tipo != "ahorro" or objetivo.fecha_limite is not None:
-                raise OperacionInvalida("El sobrante solo puede ir a un ahorro sin fecha de este espacio")
-            al_objetivo = min(sobrante, objetivo.falta)
-            if al_objetivo == 0:
-                raise OperacionInvalida(f"«{objetivo.nombre}» ya está completo")
-            descripcion = f"Sobrante de {MESES[desde.month - 1]}" if base["frecuencia"] == "mensual" \
-                else f"Sobrante de la semana del {desde.day}/{desde.month}"
-            objetivo.agregar(Aporte(None, objetivo.id, g.usuario_id, al_objetivo, hoy().isoformat(), descripcion))
-            conexion.execute(
-                "INSERT INTO movimientos (objetivo_id, usuario_id, tipo, monto, fecha, descripcion) "
-                "VALUES (?, ?, 'aporte', ?, ?, ?)",
-                (objetivo.id, g.usuario_id, al_objetivo, hoy().isoformat(), descripcion),
-            )
-        al_disponible = sobrante - al_objetivo
-        if al_disponible:
-            conexion.execute("UPDATE usuarios SET disponible = disponible + ? WHERE id = ?",
-                             (al_disponible, g.usuario_id))
-        conexion.execute(
-            "INSERT INTO sobrantes (espacio_id, periodo_inicio, monto, objetivo_id, usuario_id) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (espacio_id, desde.isoformat(), sobrante, objetivo.id if al_objetivo else None, g.usuario_id),
-        )
-        disponible = conexion.execute("SELECT disponible FROM usuarios WHERE id = ?",
-                                      (g.usuario_id,)).fetchone()[0]
-    return jsonify({"sobrante": sobrante, "al_objetivo": al_objetivo, "al_disponible": al_disponible,
-                    "disponible": disponible}), 201
 
 
 # ---------------- Plata extra ----------------
@@ -310,7 +237,7 @@ def plata_extra(espacio_id: int):
 
         {"origen": "bono",
          "montos": {"3": 50000, "7": 20000},   ← a qué propósitos va (puede ser ninguno)
-         "disponible": 10000,                  ← lo que se suma a la plata libre (opcional)
+         "al_mes": 10000,                      ← lo que se suma a los ingresos del mes (opcional)
          "nota": "bono de invierno",           ← opcional
          "vista_previa": true}                 ← true: solo calcula el efecto, no guarda nada
 
@@ -323,7 +250,7 @@ def plata_extra(espacio_id: int):
     nota = datos.get("nota")
     if nota is not None and (not isinstance(nota, str) or len(nota.strip()) > 120):
         raise OperacionInvalida("'nota' debe ser un texto de hasta 120 caracteres")
-    al_disponible = leer_entero(datos, "disponible", minimo=0, maximo=10**12, obligatorio=False) or 0
+    al_mes = leer_entero(datos, "al_mes", minimo=0, maximo=10**12, obligatorio=False) or 0
     vista_previa = datos.get("vista_previa", False)
     if not isinstance(vista_previa, bool):
         raise OperacionInvalida("'vista_previa' debe ser true o false")
@@ -339,13 +266,13 @@ def plata_extra(espacio_id: int):
                                         f"${objetivos[id_].falta:,}".replace(",", "."))
             if monto > 0:
                 montos[id_] = monto
-        if not montos and not al_disponible:
-            raise OperacionInvalida("Indica cuánto va a cada propósito o a tu disponible")
+        if not montos and not al_mes:
+            raise OperacionInvalida("Indica cuánto va a cada propósito o a tu mes")
 
         propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
         if vista_previa:
             return jsonify({"efectos": _efectos(propositos, montos, base, desde),
-                            "al_disponible": al_disponible}), 200
+                            "al_mes": al_mes}), 200
 
         descripcion = f"Plata extra: {ORIGENES[origen]}" + (f" · {nota.strip()}" if nota and nota.strip() else "")
         fecha = hoy().isoformat()
@@ -360,13 +287,10 @@ def plata_extra(espacio_id: int):
                 (id_, g.usuario_id, monto, fecha, descripcion, origen),
             )
             registrados.append({"id": id_, "nombre": objetivos[id_].nombre, "monto": monto})
-        if al_disponible:
-            conexion.execute("UPDATE usuarios SET disponible = disponible + ? WHERE id = ?",
-                             (al_disponible, g.usuario_id))
-        disponible = conexion.execute("SELECT disponible FROM usuarios WHERE id = ?",
-                                      (g.usuario_id,)).fetchone()[0]
-    return jsonify({"registrados": registrados, "total": sum(montos.values()) + al_disponible,
-                    "al_disponible": al_disponible, "disponible": disponible}), 201
+        if al_mes:  # cuenta como plata del mes: sube "te quedan" en el cuadre
+            registrar_ingreso(conexion, al_mes, origen, descripcion, fecha)
+    return jsonify({"registrados": registrados, "total": sum(montos.values()) + al_mes,
+                    "al_mes": al_mes}), 201
 
 
 def _efectos(propositos, montos: dict[int, int], base: dict, desde) -> list[dict]:
@@ -384,3 +308,68 @@ def _efectos(propositos, montos: dict[int, int], base: dict, desde) -> list[dict
     nombres = {p.id: p.nombre for p in propositos}
     return [{"id": id_, "nombre": nombres[id_], "monto": monto,
              "antes": antes.get(id_), "despues": despues.get(id_)} for id_, monto in montos.items()]
+
+
+# ---------------- El cuadre del mes ----------------
+@bp.get("/api/espacios/<int:espacio_id>/cuadre")
+@requiere_login
+def ver_cuadre(espacio_id: int):
+    """Cuánto te queda este mes para el día a día, línea por línea:
+
+        ingresos del mes   (sueldo fijo + lo registrado en "Me entró plata")
+      − gastos fijos       (cada uno mensualizado: lo anual dividido en 12)
+      − ajuste             (lo que los gastos ya pagados costaron de más o de menos)
+      − metas y cuotas     (lo que el plan reparte este mes)
+      = te quedan          (negativo: te faltan)
+
+    Además: de dónde sale la capacidad, los ingresos del mes y los próximos vencimientos.
+    """
+    hoy_ = hoy()
+    mes = clave_mes(hoy_.year, hoy_.month)
+    with transaccion() as conexion:
+        base = _cargar(conexion, espacio_id)
+        cuadre = base["cuadre"]
+        cal = calendario(conexion, g.usuario_id, cuadre["gastos"])
+        lista_ingresos = conexion.execute(
+            "SELECT id, monto, fecha, origen, descripcion FROM ingresos "
+            "WHERE usuario_id = ? AND substr(fecha, 1, 7) = ? ORDER BY fecha DESC, id DESC",
+            (g.usuario_id, mes)).fetchall()
+
+    propositos, desde = _propositos(base["objetivos"], base["frecuencia"])
+    plan = _armar(propositos, base["capacidad"], base["frecuencia"], desde)
+    # Lo que el plan pide en los períodos que tocan este mes (uno si es mensual, varias semanas si no)
+    inicio_mes, ultimo = f"{mes}-01", ultimo_dia_del_mes(hoy_)
+    plan_mes = sum(p["total_asignado"] for p in plan["periodos"]
+                   if p["inicio"] <= ultimo and p["fin"] > inicio_mes)
+    if base["frecuencia"] == "semanal":
+        # Las semanas de este mes que ya pasaron: lo que se apartó en ellas
+        plan_mes += sum(m.efecto for o in base["objetivos"] for m in o
+                        if inicio_mes <= str(m.fecha)[:10] < desde.isoformat()
+                        and m.descripcion != MONTO_INICIAL and m.origen is None)
+
+    registrados = sum(f["monto"] for f in lista_ingresos)
+    ingresos_mes = (cuadre["sueldo"] or 0) + registrados
+    del_mes = [v for v in cal if v["mes"] == mes]
+    ajuste = sum(v["pagado"] - v["estimado"] for v in del_mes if v["pagado"] is not None)
+    te_quedan = ingresos_mes - cuadre["fijos_mensual"] - ajuste - plan_mes
+
+    return jsonify({
+        "mes": mes,
+        "hasta": ultimo,
+        "ingresos": {"sueldo": cuadre["sueldo"], "registrados": registrados, "total": ingresos_mes,
+                     "lista": [dict(f) for f in lista_ingresos]},
+        "fijos": {"mensual": cuadre["fijos_mensual"], "ajuste": ajuste,
+                  "detalle": [{"id": x.id, "nombre": x.nombre, "monto": x.monto, "frecuencia": x.frecuencia,
+                               "mensual": x.mensual} for x in cuadre["gastos"]]},
+        "plan_mes": plan_mes,
+        "te_quedan": te_quedan,
+        "capacidad": {k: cuadre[k] for k in ("ingreso_esperado", "fuente", "fijos_mensual", "libre",
+                                             "porcentaje", "capacidad")},
+        "frecuencia": base["frecuencia"],
+        "vencimientos": cal,
+    }), 200
+
+
+def ultimo_dia_del_mes(dia) -> str:
+    """El último día del mes de `dia`, en texto ISO ("2026-12-31")."""
+    return dia.replace(day=calendar.monthrange(dia.year, dia.month)[1]).isoformat()

@@ -6,8 +6,8 @@ sistema te dice **cuánto apartar para cada cosa cada semana o mes**.
 
 - **Ahorros** con o sin fecha límite, y **pagos** en cuotas fijas.
 - **Planificador por prioridad**: si el dinero no alcanza, se reparte en el orden que tú decides.
-- **Simulador** "¿y si…?": otra capacidad, otro orden, otra fecha, sin guardar nada.
-- **Total disponible, ahorrado y deuda** siempre arriba, y un botón para la **plata extra** (bonos, regalos…).
+- **Cuánto te queda este mes**, calculado: sueldo o lo que te entra, menos tus **gastos fijos** (con lo anual repartido) y lo que pide tu plan.
+- **Gastos fijos** con calendario de 12 meses y "Pagado ✓", y un botón **Me entró plata**.
 - **Estadísticas** con pandas y Plotly, y **presupuestos** (planificado vs. gastado).
 
 ## Cómo ejecutarlo (en tu computador)
@@ -39,8 +39,8 @@ python -m tests.probar_objetivos
 python -m tests.probar_planificador
 python -m tests.probar_presupuestos
 python -m tests.probar_ahorrado
-python -m tests.probar_disponible
 python -m tests.probar_extra
+python -m tests.probar_cuadre
 ```
 
 Las pruebas usan una base de datos temporal: nunca tocan tus datos.

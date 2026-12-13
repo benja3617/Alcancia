@@ -1,4 +1,4 @@
-"""Mi cuenta: cada cuánto recibo mi dinero, cuánto puedo apartar, y cerrar sesión."""
+"""Mi cuenta: sueldo, qué % va a metas, cada cuánto planifico, y cerrar sesión."""
 
 import streamlit as st
 
@@ -16,25 +16,31 @@ def mostrar() -> None:
     st.markdown(f"**{yo['nombre']}** · {yo['email']}")
 
     with st.form("preferencias"):
-        st.markdown("**¿Cómo planificas tus ahorros?**")
-        frecuencia = st.radio("Recibo mi dinero", ["mensual", "semanal"], horizontal=True,
+        st.markdown("**¿Cuánto te entra y cuánto quieres apartar?**")
+        tiene_sueldo = st.toggle("Tengo un sueldo fijo", value=yo["sueldo"] is not None)
+        sueldo = st.number_input("Sueldo líquido mensual", min_value=0, step=10000, value=yo["sueldo"] or 0,
+                                 help="Lo que te llega a la cuenta. Si no tienes sueldo fijo, la app usa el "
+                                      "promedio de lo que registras con «💵 Me entró plata».")
+        porcentaje = st.slider("De lo que te queda después de tus gastos fijos, ¿qué % va a metas y cuotas?",
+                               min_value=0, max_value=100, value=yo["porcentaje_ahorro"], step=5, format="%d%%",
+                               help="El resto es para el día a día (comida, micro, salidas). "
+                                    "Tus cuotas salen de este %: si es muy bajo, el plan te avisa.")
+        frecuencia = st.radio("Planifico mis metas", ["mensual", "semanal"], horizontal=True,
                               index=["mensual", "semanal"].index(yo["frecuencia"]),
                               format_func=lambda f: f"cada {FRECUENCIA[f]}")
-        sin_definir = st.checkbox("Todavía no sé cuánto puedo apartar", value=yo["capacidad"] is None)
-        capacidad = st.number_input("Puedo apartar por período", min_value=0, step=10000,
-                                    value=yo["capacidad"] or 0,
-                                    help="Lo que te queda después de tus gastos fijos. "
-                                         "Si no lo sabes, el plan te dirá cuánto haría falta.")
         if st.form_submit_button("Guardar", type="primary"):
-            try:
-                api.patch("/api/yo", {"frecuencia": frecuencia,
-                                      "capacidad": None if sin_definir else int(capacidad)})
-            except api.ErrorAPI as e:
-                st.error(e.mensaje)
+            if tiene_sueldo and not sueldo:
+                st.error("Escribe tu sueldo, o desactiva «Tengo un sueldo fijo».")
             else:
-                texto = "sin definir" if sin_definir else f"{dinero(int(capacidad))} por {FRECUENCIA[frecuencia]}"
-                avisar(f"Guardado: {texto}")
-                st.rerun()
+                try:
+                    api.patch("/api/yo", {"frecuencia": frecuencia, "porcentaje_ahorro": int(porcentaje),
+                                          "sueldo": int(sueldo) if tiene_sueldo else None})
+                except api.ErrorAPI as e:
+                    st.error(e.mensaje)
+                else:
+                    texto = f"sueldo {dinero(int(sueldo))}" if tiene_sueldo else "sin sueldo fijo"
+                    avisar(f"Guardado: {texto}, {porcentaje}% a metas y cuotas")
+                    st.rerun()
 
     st.divider()
     if st.button("🚪 Cerrar sesión"):

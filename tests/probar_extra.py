@@ -41,7 +41,7 @@ def preparar():
         estado[nombre] = datos(cliente.post("/api/login", json={"email": email, "password": "secreto123"}),
                                200, f"login {nombre}")["token"]
     estado["esp"] = cliente.get("/api/espacios", headers=h()).get_json()[0]["id"]
-    cliente.patch("/api/yo", headers=h(), json={"capacidad": 300000, "frecuencia": "mensual", "disponible": 1000})
+    cliente.patch("/api/yo", headers=h(), json={"sueldo": 300000, "porcentaje_ahorro": 100, "frecuencia": "mensual"})
     url = f"/api/espacios/{estado['esp']}/objetivos"
     estado["viaje"] = datos(cliente.post(url, headers=h(), json={
         "tipo": "ahorro", "nombre": "Viaje", "monto_meta": 600000,
@@ -61,7 +61,7 @@ def validaciones():
     viaje = str(estado["viaje"])
     comprobar("sin origen → 400", extra({"montos": {viaje: 1000}}).status_code, 400)
     comprobar("origen inventado → 400", extra({"origen": "lotería", "montos": {viaje: 1000}}).status_code, 400)
-    comprobar("sin montos ni disponible → 400", extra({"origen": "bono"}).status_code, 400)
+    comprobar("sin montos ni al_mes → 400", extra({"origen": "bono"}).status_code, 400)
     comprobar("todo en 0 → 400", extra({"origen": "bono", "montos": {viaje: 0}}).status_code, 400)
     comprobar("monto negativo → 400", extra({"origen": "bono", "montos": {viaje: -5}}).status_code, 400)
     comprobar("más de lo que le falta → 400",
@@ -93,11 +93,13 @@ def guardar():
     """Guardar: suma al propósito pero NO cuenta como lo apartado del mes"""
     viaje, curso = estado["viaje"], estado["curso"]
     antes = asignacion(viaje)
-    r = datos(extra({"origen": "bono", "montos": {str(viaje): 100000}, "disponible": 5000,
+    r = datos(extra({"origen": "bono", "montos": {str(viaje): 100000}, "al_mes": 5000,
                      "nota": " bono de invierno "}), 201, "guardar extra")
     comprobar("responde lo registrado", [(x["nombre"], x["monto"]) for x in r["registrados"]], [("Viaje", 100000)])
-    comprobar("el total incluye lo del disponible", r["total"], 105000)
-    comprobar("el disponible sube 5.000 (1.000 → 6.000)", r["disponible"], 6000)
+    comprobar("el total incluye lo que va al mes", r["total"], 105000)
+    ingresos = cliente.get("/api/ingresos", headers=h()).get_json()
+    comprobar("lo que va al mes queda como ingreso, con su origen",
+              [(x["monto"], x["origen"]) for x in ingresos], [(5000, "bono")])
 
     objetivo = cliente.get(f"/api/objetivos/{viaje}", headers=h()).get_json()
     comprobar("el saldo del viaje sube 100.000", objetivo["saldo"], 100000)
@@ -119,8 +121,9 @@ def guardar():
     comprobar("ahora pide menos: solo va juntando para la 3.ª cuota",
               asignacion(curso)["asignado"] < antes_curso, True)
 
-    r = datos(extra({"origen": "venta", "disponible": 4000}), 201, "solo al disponible")
-    comprobar("se puede mandar todo al disponible", (r["registrados"], r["disponible"]), ([], 10000))
+    r = datos(extra({"origen": "venta", "al_mes": 4000}), 201, "todo al mes")
+    ingresos = cliente.get("/api/ingresos", headers=h()).get_json()
+    comprobar("se puede mandar todo al mes", (r["registrados"], sum(x["monto"] for x in ingresos)), ([], 9000))
 
     normal = cliente.post(f"/api/objetivos/{viaje}/movimientos", headers=h(), json={"tipo": "aporte", "monto": 7000})
     datos(normal, 201, "aporte normal")

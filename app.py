@@ -46,7 +46,7 @@ cargar_espacio()
 
 paginas = [
     st.Page("frontend/paginas/inicio.py", title="Inicio", icon="🏠", default=True),
-    st.Page("frontend/paginas/propositos.py", title="Propósitos", icon="🎯"),
+    st.Page("frontend/paginas/mi_plata.py", title="Mi plata", icon="💸"),
     st.Page("frontend/paginas/analisis.py", title="Análisis", icon="📊"),
     st.Page("frontend/paginas/cuenta.py", title="Cuenta", icon="⚙️"),
 ]

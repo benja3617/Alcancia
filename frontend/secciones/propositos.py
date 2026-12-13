@@ -1,4 +1,4 @@
-"""Propósitos: crear, ordenar por prioridad, registrar aportes y editar."""
+"""Ahorros y deudas (propósitos): crear, ordenar por prioridad, registrar aportes y editar."""
 
 from datetime import date, timedelta
 
@@ -8,8 +8,6 @@ import streamlit as st
 from frontend import api
 from frontend.comun import TIPO_MOVIMIENTO, avisar, cuotas_desde_precio, dinero, espacio_actual, fecha_corta
 
-espacio = espacio_actual()
-st.title("🎯 Propósitos")
 
 
 @st.cache_data(ttl=3600)
@@ -18,11 +16,9 @@ def categorias() -> dict[str, dict]:
     return {c["id"]: c for c in api.get("/api/categorias")}
 
 
-CATEGORIAS = categorias()
-
 
 def nombre_categoria(id_: str) -> str:
-    c = CATEGORIAS[id_]
+    c = categorias()[id_]
     return f"{c['icono']} {c['nombre']}"
 
 
@@ -110,7 +106,7 @@ def nuevo_proposito():
 
     if st.button("Crear", type="primary", width="stretch"):
         try:
-            api.post(f"/api/espacios/{espacio['id']}/objetivos", datos)
+            api.post(f"/api/espacios/{espacio_actual()['id']}/objetivos", datos)
         except api.ErrorAPI as e:
             st.error(e.mensaje)
         else:
@@ -250,7 +246,7 @@ def mover(ids: list[int], posicion: int, paso: int) -> None:
     nuevo = ids.copy()
     nuevo[posicion], nuevo[posicion + paso] = nuevo[posicion + paso], nuevo[posicion]
     try:
-        api.put(f"/api/espacios/{espacio['id']}/prioridades", {"orden": nuevo})
+        api.put(f"/api/espacios/{espacio_actual()['id']}/prioridades", {"orden": nuevo})
     except api.ErrorAPI as e:
         st.error(e.mensaje)
 
@@ -274,69 +270,71 @@ def historial(objetivo: dict):
 
 
 # ---------------- La lista ----------------
-try:
-    todos = api.get(f"/api/espacios/{espacio['id']}/objetivos", estado="todos")
-except api.ErrorAPI as e:
-    st.error(e.mensaje)
-    st.stop()
+def mostrar() -> None:
+    """La lista de ahorros y deudas, en orden de prioridad."""
+    try:
+        todos = api.get(f"/api/espacios/{espacio_actual()['id']}/objetivos", estado="todos")
+    except api.ErrorAPI as e:
+        st.error(e.mensaje)
+        return
 
-activos = [o for o in todos if o["estado"] == "activo"]
-otros = [o for o in todos if o["estado"] != "activo"]
+    activos = [o for o in todos if o["estado"] == "activo"]
+    otros = [o for o in todos if o["estado"] != "activo"]
 
-arriba_izq, arriba_der = st.columns([3, 1])
-arriba_izq.caption("El orden es la **prioridad**: cuando el dinero no alcanza, se reparte de arriba "
-                   "hacia abajo. Usa ↑ ↓ para cambiarlo.")
-if arriba_der.button("➕ Nuevo propósito", type="primary", width="stretch"):
-    nuevo_proposito()
+    arriba_izq, arriba_der = st.columns([3, 1])
+    arriba_izq.caption("El orden es la **prioridad**: cuando el dinero no alcanza, se reparte de arriba "
+                       "hacia abajo. Usa ↑ ↓ para cambiarlo.")
+    if arriba_der.button("➕ Nuevo propósito", type="primary", width="stretch"):
+        nuevo_proposito()
 
-if not activos:
-    st.info("No hay propósitos activos.", icon="🎯")
+    if not activos:
+        st.info("No hay propósitos activos.", icon="🎯")
 
-ids = [o["id"] for o in activos]
-for posicion, o in enumerate(activos):
-    with st.container(border=True):
-        c_orden, c_info, c_acciones = st.columns([0.5, 4, 2.2], vertical_alignment="center")
-        with c_orden:
-            st.markdown(f"<div class='prioridad'>{o['prioridad']}</div>", unsafe_allow_html=True)
-            sube, baja = st.columns(2)
-            sube.button("↑", key=f"sube{o['id']}", disabled=posicion == 0, type="tertiary",
-                        on_click=mover, args=(ids, posicion, -1), help="Subir prioridad")
-            baja.button("↓", key=f"baja{o['id']}", disabled=posicion == len(ids) - 1, type="tertiary",
-                        on_click=mover, args=(ids, posicion, 1), help="Bajar prioridad")
-        with c_info:
-            etiqueta = "📅 Pago en cuotas" if o["tipo"] == "pago" else "💰 Ahorro"
-            st.markdown(f"#### {o['icono'] or '🎯'} {o['nombre']}")
-            detalle = [etiqueta, CATEGORIAS[o["categoria"]]["nombre"]]
-            if o["tipo"] == "pago":
-                detalle.append(f"{o['cuotas_pagadas']}/{o['cantidad_cuotas']} cuotas de {dinero(o['monto_cuota'])}")
-                if o["proxima_cuota"]:
-                    detalle.append(f"próxima: {fecha_corta(o['proxima_cuota']['fecha'])}")
-            elif o["fecha_limite"]:
-                detalle.append(f"para el {fecha_corta(o['fecha_limite'])}")
-            elif o["aporte_periodo"]:
-                detalle.append(f"sin fecha · {dinero(o['aporte_periodo'])} por período")
-            else:
-                detalle.append("sin fecha · recibe lo que sobre")
-            st.caption(" · ".join(detalle))
-            st.progress(o["porcentaje"] / 100,
-                        text=f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])} · faltan {dinero(o['falta'])}")
-        with c_acciones:
-            if st.button("➕ Registrar", key=f"reg{o['id']}", type="primary", width="stretch"):
-                registrar(o)
-            a, b = st.columns(2)
-            if a.button("📜", key=f"his{o['id']}", width="stretch", help="Ver historial"):
-                historial(o)
-            if b.button("✏️", key=f"edi{o['id']}", width="stretch", help="Editar, completar, archivar o borrar"):
-                editar(o)
+    ids = [o["id"] for o in activos]
+    for posicion, o in enumerate(activos):
+        with st.container(border=True):
+            c_orden, c_info, c_acciones = st.columns([0.5, 4, 2.2], vertical_alignment="center")
+            with c_orden:
+                st.markdown(f"<div class='prioridad'>{o['prioridad']}</div>", unsafe_allow_html=True)
+                sube, baja = st.columns(2)
+                sube.button("↑", key=f"sube{o['id']}", disabled=posicion == 0, type="tertiary",
+                            on_click=mover, args=(ids, posicion, -1), help="Subir prioridad")
+                baja.button("↓", key=f"baja{o['id']}", disabled=posicion == len(ids) - 1, type="tertiary",
+                            on_click=mover, args=(ids, posicion, 1), help="Bajar prioridad")
+            with c_info:
+                etiqueta = "📅 Pago en cuotas" if o["tipo"] == "pago" else "💰 Ahorro"
+                st.markdown(f"#### {o['icono'] or '🎯'} {o['nombre']}")
+                detalle = [etiqueta, categorias()[o["categoria"]]["nombre"]]
+                if o["tipo"] == "pago":
+                    detalle.append(f"{o['cuotas_pagadas']}/{o['cantidad_cuotas']} cuotas de {dinero(o['monto_cuota'])}")
+                    if o["proxima_cuota"]:
+                        detalle.append(f"próxima: {fecha_corta(o['proxima_cuota']['fecha'])}")
+                elif o["fecha_limite"]:
+                    detalle.append(f"para el {fecha_corta(o['fecha_limite'])}")
+                elif o["aporte_periodo"]:
+                    detalle.append(f"sin fecha · {dinero(o['aporte_periodo'])} por período")
+                else:
+                    detalle.append("sin fecha · recibe lo que sobre")
+                st.caption(" · ".join(detalle))
+                st.progress(o["porcentaje"] / 100,
+                            text=f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])} · faltan {dinero(o['falta'])}")
+            with c_acciones:
+                if st.button("➕ Registrar", key=f"reg{o['id']}", type="primary", width="stretch"):
+                    registrar(o)
+                a, b = st.columns(2)
+                if a.button("📜", key=f"his{o['id']}", width="stretch", help="Ver historial"):
+                    historial(o)
+                if b.button("✏️", key=f"edi{o['id']}", width="stretch", help="Editar, completar, archivar o borrar"):
+                    editar(o)
 
-if otros:
-    with st.expander(f"Completados y archivados ({len(otros)})"):
-        for o in otros:
-            c1, c2, c3, c4 = st.columns([4, 2, 1.2, 0.5], vertical_alignment="center")
-            estado = "✅ Completado" if o["estado"] == "completado" else "🗄️ Archivado"
-            c1.markdown(f"{o['icono'] or '🎯'} **{o['nombre']}** · {estado}")
-            c2.caption(f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])}")
-            if c3.button("Reactivar", key=f"rea{o['id']}", width="stretch"):
-                cambiar_estado(o, "activo", f"«{o['nombre']}» vuelve a estar activo (al final de la fila)")
-            if c4.button("🗑️", key=f"bor{o['id']}", type="tertiary", help="Borrar para siempre"):
-                borrar(o)
+    if otros:
+        with st.expander(f"Completados y archivados ({len(otros)})"):
+            for o in otros:
+                c1, c2, c3, c4 = st.columns([4, 2, 1.2, 0.5], vertical_alignment="center")
+                estado = "✅ Completado" if o["estado"] == "completado" else "🗄️ Archivado"
+                c1.markdown(f"{o['icono'] or '🎯'} **{o['nombre']}** · {estado}")
+                c2.caption(f"{dinero(o['saldo'])} de {dinero(o['monto_meta'])}")
+                if c3.button("Reactivar", key=f"rea{o['id']}", width="stretch"):
+                    cambiar_estado(o, "activo", f"«{o['nombre']}» vuelve a estar activo (al final de la fila)")
+                if c4.button("🗑️", key=f"bor{o['id']}", type="tertiary", help="Borrar para siempre"):
+                    borrar(o)

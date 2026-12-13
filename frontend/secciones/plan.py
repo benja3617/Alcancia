@@ -1,30 +1,9 @@
-"""Piezas del plan que se muestran en Inicio: la capacidad, el detalle mes a mes y el simulador."""
-
-from datetime import date
+"""El detalle del plan período a período, que se muestra en Inicio."""
 
 import pandas as pd
 import streamlit as st
 
-from frontend import api
-from frontend.comun import FRECUENCIA, avisar, dinero, fecha_corta
-
-
-# ---------------- Capacidad ----------------
-def capacidad(espacio: dict, plan: dict) -> None:
-    """Cuánto puedes apartar por período (es lo mismo que se edita en Cuenta)."""
-    st.markdown("**¿Cuánto puedes apartar?**")
-    frecuencia = st.selectbox("Cada", ["mensual", "semanal"], index=["mensual", "semanal"].index(plan["frecuencia"]),
-                              format_func=FRECUENCIA.get)
-    sin_definir = st.checkbox("Aún no lo sé", value=plan["capacidad"] is None)
-    monto = st.number_input("Monto", min_value=0, step=10000, value=plan["capacidad"] or 0, disabled=sin_definir)
-    if st.button("Guardar", width="stretch"):
-        try:
-            api.patch("/api/yo", {"capacidad": None if sin_definir else int(monto), "frecuencia": frecuencia})
-        except api.ErrorAPI as e:
-            st.error(e.mensaje)
-        else:
-            avisar("Capacidad guardada: el plan se recalculó")
-            st.rerun()
+from frontend.comun import FRECUENCIA, dinero, fecha_corta
 
 
 # ---------------- Mes a mes ----------------
@@ -48,67 +27,3 @@ def mes_a_mes(espacio: dict, plan: dict, objetivos: list[dict]) -> None:
 
 
 # ---------------- Simulador ----------------
-def simulador(espacio: dict, plan: dict, objetivos: list[dict]) -> None:
-    """"¿Y si…?": otra capacidad, otro orden, otras fechas o sin algún propósito. No guarda nada."""
-    unidad = FRECUENCIA[plan["frecuencia"]]
-    st.caption("Prueba otra capacidad, otro orden o quitar un propósito. **No se guarda nada.**")
-    with st.form("simulador"):
-        c1, c2 = st.columns(2)
-        sim_capacidad = c1.number_input(f"Capacidad por {unidad}", min_value=0, step=10000,
-                                        value=plan["capacidad"] or plan["necesario_primer_periodo"])
-        sim_frecuencia = c2.selectbox("Frecuencia", ["mensual", "semanal"],
-                                      index=["mensual", "semanal"].index(plan["frecuencia"]),
-                                      format_func=FRECUENCIA.get)
-        editor = pd.DataFrame([{
-            "id": o["id"], "Incluir": True, "Prioridad": o["prioridad"], "Propósito": o["nombre"],
-            "Fecha límite": date.fromisoformat(o["fecha_limite"]) if o["fecha_limite"] else None,
-            "tipo": o["tipo"],
-        } for o in objetivos])
-        editado = st.data_editor(
-            editor, hide_index=True, disabled=["Propósito"],
-            column_order=["Incluir", "Prioridad", "Propósito", "Fecha límite"],
-            column_config={
-                "Prioridad": st.column_config.NumberColumn(min_value=1, step=1, help="1 = lo más importante"),
-                "Fecha límite": st.column_config.DateColumn(
-                    format="DD/MM/YYYY", help="Solo en ahorros (la de un pago sale de sus cuotas)"),
-            },
-        )
-        simular = st.form_submit_button("Simular", type="primary")
-
-    if not simular:
-        return
-    incluidos = editado[editado["Incluir"]]
-    orden = [int(i) for i in editado.sort_values(["Prioridad", "id"])["id"]]
-    datos = {"capacidad": int(sim_capacidad), "frecuencia": sim_frecuencia, "orden": orden,
-             "excluir": [int(i) for i in editado[~editado["Incluir"]]["id"]]}
-    fechas = {}
-    for _, fila in incluidos.iterrows():
-        original = next(o for o in objetivos if o["id"] == fila["id"])
-        nueva = fila["Fecha límite"]
-        nueva = None if pd.isna(nueva) else pd.Timestamp(nueva).date().isoformat()
-        if original["tipo"] == "ahorro" and nueva != original["fecha_limite"]:
-            fechas[str(int(fila["id"]))] = nueva
-    if fechas:
-        datos["fechas_limite"] = fechas
-
-    try:
-        simulado = api.post(f"/api/espacios/{espacio['id']}/plan/simular", datos)
-    except api.ErrorAPI as e:
-        st.error(e.mensaje)
-        return
-    antes = {r["id"]: r for r in plan["resumen"]}
-    filas = []
-    for r in simulado["resumen"]:
-        a = antes.get(r["id"], {})
-        filas.append({
-            "Propósito": r["nombre"], "Prioridad": r["prioridad"],
-            "Hoy: se completa": fecha_corta(a.get("fecha_estimada")) if a.get("fecha_estimada") else "No alcanza",
-            "Simulado: se completa": fecha_corta(r["fecha_estimada"]) if r["fecha_estimada"] else "No alcanza",
-            "Simulado: estado": {True: "✅ A tiempo", False: "⚠️ No cumple", None: "Sin fecha"}[r["cumple_plazo"]],
-        })
-    st.dataframe(pd.DataFrame(filas), hide_index=True)
-    primero = simulado["periodos"][0] if simulado["periodos"] else None
-    if primero:
-        st.caption(f"En el primer {unidad} se apartarían {dinero(primero['total_asignado'])}"
-                   + (f" y sobrarían {dinero(primero['sobrante'])}." if primero["sobrante"] else "."))
-    st.caption("Para aplicar un orden, cámbialo en Propósitos. Para aplicar la capacidad, guárdala arriba.")

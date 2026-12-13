@@ -186,9 +186,10 @@ def rutas_plan():
     comprobar("…y dice cuánto haría falta", plan["necesario_primer_periodo"] > 0, True)
     comprobar("el plan usa el saldo real (monto inicial)", por_nombre(plan)["Viaje"]["saldo_actual"], 100000)
 
-    cliente.patch("/api/yo", json={"capacidad": 120000}, headers=ana)
+    # La capacidad se calcula: sueldo 240.000, sin gastos fijos, 50% a metas → 120.000
+    cliente.patch("/api/yo", json={"sueldo": 240000, "porcentaje_ahorro": 50}, headers=ana)
     plan = datos(cliente.get(f"/api/espacios/{esp}/plan", headers=ana), 200, "GET plan con capacidad")
-    comprobar("el plan usa la capacidad guardada", plan["capacidad"], 120000)
+    comprobar("el plan usa la capacidad calculada (240.000 × 50%)", plan["capacidad"], 120000)
     comprobar("prioridad 1 (celular) primero", plan["resumen"][0]["nombre"], "Celular")
 
     sim = datos(cliente.post(f"/api/espacios/{esp}/plan/simular", headers=ana,

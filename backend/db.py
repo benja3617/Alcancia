@@ -21,9 +21,12 @@ CREATE TABLE IF NOT EXISTS usuarios (
     -- Cómo planifica esta persona: cada cuánto recibe su dinero y cuánto puede apartar
     frecuencia    TEXT    NOT NULL DEFAULT 'mensual'
                   CHECK (frecuencia IN ('semanal', 'mensual')),
-    capacidad     INTEGER CHECK (capacidad >= 0),  -- por período; NULL = aún no la define
-    -- Plata libre que tiene la persona (la escribe ella; también recibe lo que sobra del mes)
-    disponible    INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0),
+    capacidad     INTEGER CHECK (capacidad >= 0),  -- sin uso: ahora se calcula (ver cuadre.py)
+    disponible    INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0),  -- sin uso: lo reemplazó el cuadre
+    -- Para el cuadre: sueldo fijo mensual (NULL = no tiene) y qué % de lo que queda
+    -- después de los gastos fijos va a metas y cuotas
+    sueldo            INTEGER CHECK (sueldo > 0),
+    porcentaje_ahorro INTEGER NOT NULL DEFAULT 50 CHECK (porcentaje_ahorro BETWEEN 0 AND 100),
     creado_en     TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -133,18 +136,39 @@ CREATE TABLE IF NOT EXISTS gastos (
     creado_en   TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Lo que sobró de un período (capacidad − lo que repartió el plan) y a dónde se fue:
--- a un ahorro sin fecha (objetivo_id) o al disponible de la persona (objetivo_id NULL).
--- UNIQUE: el sobrante de un período se usa una sola vez.
-CREATE TABLE IF NOT EXISTS sobrantes (
-    id             INTEGER PRIMARY KEY,
-    espacio_id     INTEGER NOT NULL REFERENCES espacios(id),
-    periodo_inicio TEXT    NOT NULL,
-    monto          INTEGER NOT NULL CHECK (monto > 0),
-    objetivo_id    INTEGER REFERENCES objetivos(id),
-    usuario_id     INTEGER NOT NULL REFERENCES usuarios(id),
-    creado_en      TEXT    NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (espacio_id, periodo_inicio)
+-- Plata que entra en el mes (lo que no es sueldo fijo): un pago, una venta, un regalo…
+CREATE TABLE IF NOT EXISTS ingresos (
+    id          INTEGER PRIMARY KEY,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id),
+    monto       INTEGER NOT NULL CHECK (monto > 0),
+    fecha       TEXT    NOT NULL,
+    origen      TEXT    NOT NULL DEFAULT 'otro'
+                CHECK (origen IN ('pago', 'bono', 'aguinaldo', 'regalo', 'venta', 'otro')),
+    descripcion TEXT,
+    creado_en   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Gastos que se repiten: luz, isapre, contribuciones (trimestral), permiso de circulación (anual)…
+CREATE TABLE IF NOT EXISTS gastos_fijos (
+    id          INTEGER PRIMARY KEY,
+    usuario_id  INTEGER NOT NULL REFERENCES usuarios(id),
+    nombre      TEXT    NOT NULL,
+    monto       INTEGER NOT NULL CHECK (monto > 0),       -- lo estimado cada vez que vence
+    frecuencia  TEXT    NOT NULL
+                CHECK (frecuencia IN ('mensual', 'bimestral', 'trimestral', 'semestral', 'anual')),
+    mes_inicio  INTEGER NOT NULL CHECK (mes_inicio BETWEEN 1 AND 12),
+    dia         INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+    creado_en   TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- "Pagado ✓": un vencimiento (gasto + mes) pagado, con lo que costó DE VERDAD
+CREATE TABLE IF NOT EXISTS pagos_fijos (
+    id          INTEGER PRIMARY KEY,
+    gasto_id    INTEGER NOT NULL REFERENCES gastos_fijos(id) ON DELETE CASCADE,
+    mes         TEXT    NOT NULL,                          -- "2026-12"
+    monto       INTEGER NOT NULL CHECK (monto > 0),
+    pagado_en   TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (gasto_id, mes)
 );
 """
 
@@ -157,6 +181,9 @@ COLUMNAS_NUEVAS = [
      "TEXT NOT NULL DEFAULT 'mensual' CHECK (frecuencia IN ('semanal', 'mensual'))"),
     ("objetivos", "aporte_periodo", "INTEGER CHECK (aporte_periodo > 0)"),
     ("usuarios", "disponible", "INTEGER NOT NULL DEFAULT 0 CHECK (disponible >= 0)"),
+    ("usuarios", "sueldo", "INTEGER CHECK (sueldo > 0)"),
+    ("usuarios", "porcentaje_ahorro",
+     "INTEGER NOT NULL DEFAULT 50 CHECK (porcentaje_ahorro BETWEEN 0 AND 100)"),
     ("movimientos", "origen", "TEXT CHECK (origen IN ('bono', 'aguinaldo', 'regalo', 'venta', 'otro'))"),
 ]
 

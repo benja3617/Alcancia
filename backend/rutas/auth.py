@@ -119,7 +119,7 @@ def yo():
     with transaccion() as conexion:  # TODO 2
         # TODO 3: password_hash NO se pide, así es imposible devolverlo por error
         fila = conexion.execute(
-            "SELECT id, email, nombre, frecuencia, capacidad, disponible FROM usuarios WHERE id = ?",
+            "SELECT id, email, nombre, frecuencia, sueldo, porcentaje_ahorro FROM usuarios WHERE id = ?",
             (g.usuario_id,),  # tupla de un elemento: la coma es obligatoria
         ).fetchone()
     return jsonify(dict(fila)), 200  # TODO 4: sqlite3.Row → dict → JSON
@@ -137,21 +137,27 @@ def logout():
 @bp.patch("/api/yo")
 @requiere_login
 def editar_preferencias():
-    """Cambia la frecuencia, la capacidad y/o el disponible del usuario. Solo los campos que vengan."""
+    """Cambia cómo planifica la persona. Solo los campos que vengan:
+        frecuencia         "mensual" o "semanal"
+        sueldo             sueldo fijo mensual, o null si no tiene
+        porcentaje_ahorro  0–100: de lo que queda tras los gastos fijos, cuánto va a metas y cuotas
+    La capacidad ya no se escribe: se calcula con esto (ver backend/cuadre.py).
+    """
     datos = leer_json()
-    no_permitidos = set(datos) - {"frecuencia", "capacidad", "disponible"}
+    permitidos = {"frecuencia", "sueldo", "porcentaje_ahorro"}
+    no_permitidos = set(datos) - permitidos
     if no_permitidos:
         raise OperacionInvalida(f"No se pueden editar: {', '.join(sorted(no_permitidos))}")
     if not datos:
-        raise OperacionInvalida("Envía 'frecuencia', 'capacidad' y/o 'disponible'")
+        raise OperacionInvalida("Envía 'frecuencia', 'sueldo' y/o 'porcentaje_ahorro'")
 
     cambios = {}
     if "frecuencia" in datos:
         cambios["frecuencia"] = leer_opcion(datos, "frecuencia", ("semanal", "mensual"))
-    if "capacidad" in datos:  # null = "todavía no lo sé"
-        cambios["capacidad"] = leer_entero(datos, "capacidad", minimo=0, obligatorio=False)
-    if "disponible" in datos:
-        cambios["disponible"] = leer_entero(datos, "disponible", minimo=0, maximo=10**12)
+    if "sueldo" in datos:  # null = no tiene sueldo fijo
+        cambios["sueldo"] = leer_entero(datos, "sueldo", minimo=1, maximo=10**10, obligatorio=False)
+    if "porcentaje_ahorro" in datos:
+        cambios["porcentaje_ahorro"] = leer_entero(datos, "porcentaje_ahorro", minimo=0, maximo=100)
 
     with transaccion() as conexion:
         asignaciones = ", ".join(f"{columna} = ?" for columna in cambios)
@@ -160,7 +166,7 @@ def editar_preferencias():
             (*cambios.values(), g.usuario_id),
         )
         fila = conexion.execute(
-            "SELECT id, email, nombre, frecuencia, capacidad, disponible FROM usuarios WHERE id = ?",
+            "SELECT id, email, nombre, frecuencia, sueldo, porcentaje_ahorro FROM usuarios WHERE id = ?",
             (g.usuario_id,),
         ).fetchone()
     return jsonify(dict(fila)), 200

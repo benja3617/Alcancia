@@ -252,26 +252,33 @@ def prioridades():
 def preferencias():
     """Bloque 7: PATCH /api/yo"""
     ana = estado["ana"]
-    r = cliente.patch("/api/yo", json={"capacidad": 200000, "frecuencia": "semanal"}, headers=con_token(ana))
+    r = cliente.patch("/api/yo", json={"sueldo": 800000, "porcentaje_ahorro": 30, "frecuencia": "semanal"},
+                      headers=con_token(ana))
     comprobar("cambiar preferencias → 200", r.status_code, 200)
     datos(r, 200, "PATCH /api/yo")
-    comprobar("capacidad guardada", r.get_json().get("capacidad"), 200000)
+    comprobar("sueldo guardado", r.get_json().get("sueldo"), 800000)
+    comprobar("porcentaje guardado", r.get_json().get("porcentaje_ahorro"), 30)
     comprobar("frecuencia guardada", r.get_json().get("frecuencia"), "semanal")
     comprobar("no devuelve password_hash", "password_hash" in r.get_json(), False)
 
-    r = cliente.patch("/api/yo", json={"capacidad": 150000}, headers=con_token(ana))
-    comprobar("cambiar solo la capacidad no borra la frecuencia", r.get_json().get("frecuencia"), "semanal")
+    r = cliente.patch("/api/yo", json={"sueldo": None}, headers=con_token(ana))
+    comprobar("sueldo null = sin sueldo fijo", r.get_json().get("sueldo"), None)
+    comprobar("cambiar solo el sueldo no borra la frecuencia", r.get_json().get("frecuencia"), "semanal")
 
     for descripcion, cuerpo in {
         "frecuencia inválida": {"frecuencia": "diaria"},
-        "capacidad negativa": {"capacidad": -1},
-        "capacidad decimal": {"capacidad": 10.5},
+        "sueldo 0": {"sueldo": 0},
+        "sueldo decimal": {"sueldo": 10.5},
+        "porcentaje sobre 100": {"porcentaje_ahorro": 101},
+        "porcentaje null": {"porcentaje_ahorro": None},
+        "la capacidad ya no se escribe": {"capacidad": 100000},
+        "el disponible ya no se escribe": {"disponible": 100000},
         "campo no editable": {"email": "otro@mail.cl"},
         "cuerpo vacío": {},
     }.items():
         r = cliente.patch("/api/yo", json=cuerpo, headers=con_token(ana))
         comprobar(f"{descripcion} → 400", r.status_code, 400)
-    comprobar("sin token → 401", cliente.patch("/api/yo", json={"capacidad": 1}).status_code, 401)
+    comprobar("sin token → 401", cliente.patch("/api/yo", json={"sueldo": 1}).status_code, 401)
 
 
 @seccion

@@ -14,7 +14,8 @@
   período y en qué orden le importan sus propósitos; el sistema reparte y avisa
   qué no alcanza a cumplirse.
 - Movimientos: aportes, retiros y correcciones (con auditoría).
-- Simulador: cambiar capacidad, plazos o prioridades y ver cómo cambia el plan.
+- **Cuadre del mes**: ingresos (sueldo o lo que entra) − gastos fijos − lo del plan = cuánto queda.
+- Gastos fijos con frecuencia (mensual a anual), calendario de 12 meses y "Pagado ✓" con el monto real.
 - Presupuestos por categoría (planificado vs. real).
 - Dashboard, estadísticas y gráficos.
 
@@ -60,20 +61,22 @@ mi_proyecto/
 │   ├── categorias.py      ← lee categorias.json
 │   ├── categorias.json    ← lista fija de categorías
 │   ├── planificador.py    ← el planificador por prioridad (funciones puras)
-│   └── rutas/             ← Blueprints: auth, espacios, objetivos, plan, presupuestos
-├── app.py                 ← entrada de Streamlit: login, elegir espacio, navegación
+│   ├── cuadre.py          ← vencimientos, costo mensual y capacidad (funciones puras)
+│   └── rutas/             ← Blueprints: auth, cuadre, espacios, objetivos, plan, presupuestos
+├── app.py                 ← entrada de Streamlit: login, cargar el espacio, navegación
 ├── frontend/
 │   ├── api.py             ← el ÚNICO lugar que usa requests: token, URL y errores
 │   ├── comun.py           ← formato de dinero, colores, estilo de los gráficos
 │   ├── estilos.css
-│   ├── paginas/           ← las 4 del menú: inicio, propositos, analisis, cuenta
+│   ├── paginas/           ← las 4 del menú: inicio, mi_plata, analisis, cuenta
 │   │                         (+ ingreso, sin sesión)
 │   └── secciones/         ← piezas que las páginas combinan, cada una con mostrar() o
-│                             funciones: plan (capacidad, mes a mes, simulador),
-│                             estadisticas, presupuestos, espacios, perfil
+│                             funciones: a_donde_va, propositos, gastos_fijos (las 3
+│                             pestañas de Mi plata), plan (mes a mes), estadisticas,
+│                             presupuestos, perfil
 ├── .streamlit/config.toml ← tema (colores) de Streamlit
 ├── wsgi.py                ← entrada del backend al publicarlo
-├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _presupuestos, _ahorrado, _disponible, _extra
+├── tests/                 ← probar_modelos, _auth, _objetivos, _planificador, _presupuestos, _ahorrado, _extra, _cuadre
 └── docs/                  ← diseno.md y publicar.md
 ```
 
@@ -83,7 +86,7 @@ mi_proyecto/
 |---|---|---|
 | POST | `/api/registro` | crear cuenta (+ "Mi espacio") |
 | POST | `/api/login` · `/api/logout` | iniciar / cerrar sesión |
-| GET · PATCH | `/api/yo` | ver mis datos · cambiar frecuencia y capacidad |
+| GET · PATCH | `/api/yo` | ver mis datos · cambiar `frecuencia`, `sueldo` (null = sin sueldo fijo) y `porcentaje_ahorro` |
 | GET | `/api/categorias` | lista de categorías (pública) |
 | GET | `/api/espacios` | mi espacio personal (una lista de uno) |
 | GET | `/api/espacios/<id>/movimientos` | todos los movimientos, para las estadísticas |
@@ -94,9 +97,15 @@ mi_proyecto/
 | GET | `/api/espacios/<id>/plan` | el plan con los datos guardados |
 | POST | `/api/espacios/<id>/plan/simular` | "¿y si…?": otra capacidad, frecuencia, orden, fechas o sin algún propósito. No guarda nada |
 | DELETE | `/api/objetivos/<id>` | borra un propósito **para siempre**, con sus movimientos y presupuesto |
-| POST | `/api/espacios/<id>/plan/sobrante` | lo que sobró del período (ya cumplido): `{"destino": "disponible"}` o el id de un ahorro sin fecha. Una vez por período |
-| POST | `/api/espacios/<id>/extra` | "🎁 Me llegó plata extra": `{"origen", "montos": {id: monto}, "disponible", "nota", "vista_previa"}`. Con `vista_previa: true` solo calcula el efecto |
+| GET | `/api/espacios/<id>/cuadre` | el cuadre del mes: ingresos, gastos fijos, ajuste por lo real pagado, lo del plan y `te_quedan`; también la capacidad calculada y los vencimientos |
+| POST | `/api/espacios/<id>/extra` | "🎁 Me llegó plata extra": `{"origen", "montos": {id: monto}, "al_mes", "nota", "vista_previa"}`. Con `vista_previa: true` solo calcula el efecto |
 | POST | `/api/espacios/<id>/plan/registrar` | botón "Ahorrado": `completo`, `prioridad` (con `monto`) o `manual` (con `montos`) |
+| GET · POST | `/api/gastos-fijos` | mis gastos fijos, su costo mensual y el calendario de 12 meses · crear uno |
+| PATCH · DELETE | `/api/gastos-fijos/<id>` | editar · borrar (con sus pagos) |
+| POST | `/api/gastos-fijos/<id>/pagos` | "Pagado ✓": `{"mes": "2026-12", "monto": lo real}` (ambos opcionales) |
+| DELETE | `/api/gastos-fijos/<id>/pagos/<mes>` | deshacer un pago |
+| GET · POST | `/api/ingresos` | los ingresos de un mes (`?mes=`) · "Me entró plata" `{"monto", "origen", "descripcion"}` |
+| DELETE | `/api/ingresos/<id>` | borrar un ingreso |
 | GET · POST | `/api/objetivos/<id>/presupuesto` | ver presupuesto · agregar ítem |
 | PATCH · DELETE | `/api/presupuesto/<item_id>` | cambiar ítem · borrarlo (si no tiene gastos) |
 | POST | `/api/presupuesto/<item_id>/gastos` | registrar un gasto |
@@ -122,7 +131,9 @@ esa reserva el saldo terminaba en −500; con ella, exactamente en 0.
 | nombre | texto | |
 | password_hash | texto | **nunca** la contraseña real |
 | frecuencia | texto | `semanal` o `mensual`: cómo planifica (según cómo recibe su dinero) |
-| capacidad | entero | cuánto puede apartar **por período**; vacío = aún no lo define |
+| sueldo | entero | sueldo fijo mensual; vacío = no tiene (se usa lo que registra) |
+| porcentaje_ahorro | entero | 0–100: de lo que queda tras los gastos fijos, cuánto va a metas y cuotas (50 por defecto) |
+| capacidad · disponible | | sin uso: ahora se calculan con el cuadre |
 | creado_en | fecha-hora | |
 
 ### sesiones
@@ -216,6 +227,31 @@ primer movimiento (tipo `aporte`).
 > compartidos con integrantes). Se construyó y después se quitó para que la app sea
 > simple y para una sola persona.
 
+### ingresos  *(de la persona)*
+| campo | tipo | notas |
+|---|---|---|
+| id · usuario_id | | |
+| monto | entero | > 0 |
+| fecha | fecha | no futura |
+| origen | texto | `pago`, `bono`, `aguinaldo`, `regalo`, `venta` u `otro` |
+| descripcion | texto | opcional |
+
+### gastos_fijos  *(de la persona)*
+| campo | tipo | notas |
+|---|---|---|
+| id · usuario_id · nombre | | |
+| monto | entero | lo estimado cada vez que vence |
+| frecuencia | texto | `mensual`, `bimestral`, `trimestral`, `semestral` o `anual` |
+| mes_inicio | entero | 1–12: un mes en que vence (de ahí se cuentan los demás) |
+| dia | entero | 1–31 (en un mes más corto, el último día) |
+
+### pagos_fijos
+| campo | tipo | notas |
+|---|---|---|
+| gasto_id | → gastos_fijos.id | |
+| mes | texto | `2026-12`; UNIQUE con gasto_id: se paga una vez por mes |
+| monto | entero | lo que costó **de verdad** |
+
 ### presupuesto_items
 | campo | tipo | notas |
 |---|---|---|
@@ -286,18 +322,29 @@ completo, cuando un período no asigna nada (capacidad 0) o a los 10 años.
   y cuántos días de atraso.
 - `necesario_primer_periodo` y `alcanza`: cuánto haría falta para ir al día.
 
-**Total disponible y lo que sobra.** Cada persona tiene un `disponible`: su plata libre,
-que escribe ella misma (`PATCH /api/yo`). Cuando el período ya está cumplido y sobra algo
-(capacidad − lo que repartió el plan), la persona elige: mandarlo a un ahorro sin fecha
-("porque sí") o sumarlo al disponible. Si al ahorro le falta menos, el resto va al
-disponible. La tabla `sobrantes` guarda a dónde se fue (UNIQUE por espacio y período).
-Inicio muestra arriba: **total disponible**, **total ahorrado** (saldo de los ahorros) y
-**total deuda** (lo que falta pagar de los pagos en cuotas).
+**La capacidad se calcula** (`backend/cuadre.py`, funciones puras):
+- Cada gasto fijo cuesta al mes `ceil(monto / paso)` (paso: mensual 1 … anual 12). Así
+  un permiso de circulación de $120.000 cuenta $10.000 al mes y no pilla desprevenido.
+- Ingreso esperado: el sueldo si hay; si no, el promedio de los últimos 3 meses cerrados
+  con ingresos; si no hay meses cerrados, lo que entró este mes; si nada, sin capacidad.
+- `capacidad = (ingreso esperado − gastos fijos) × porcentaje / 100` (por semana: ÷ 52/12).
 
-**Botón "🎁 Me llegó plata extra"** (`/extra`). Para un bono, aguinaldo, regalo o venta.
-La persona dice cuánto llegó, de dónde, y a dónde va: por prioridad (llena el propósito
-más importante y sigue con el siguiente), a un propósito, repartido a mano o a su
-disponible. Antes de guardar ve el efecto: la ruta con `vista_previa` corre el
+**El cuadre del mes** (`/cuadre`), lo primero que se ve en Inicio:
+`te quedan = sueldo + ingresos del mes − gastos fijos mensualizados − ajuste − lo que
+el plan reparte este mes`. El ajuste es lo que los gastos ya pagados este mes costaron
+de más (o de menos) que lo estimado. Debajo: los próximos pagos con "Pagado ✓".
+
+**Mi plata** junta en una página todo lo que se lleva el dinero, en 3 pestañas:
+- **A dónde se va** (solo muestra): cada gasto fijo y cada deuda en cuotas con lo que
+  cuesta al mes, de mayor a menor, y qué parte de lo que entra se lleva
+  ("de cada $100, $45 se van en gastos fijos y $12 en deudas").
+- **Ahorros y deudas**: los propósitos (crear, ordenar por prioridad, aportar, editar).
+- **Gastos fijos**: agregarlos, el calendario de 12 meses y "Pagado ✓".
+
+**Botón "💵 Me entró plata"**. Para el mes (`POST /api/ingresos`: sube lo que queda) o
+"extra, directo a mis metas" (`/extra`): por prioridad (llena el propósito más importante
+y sigue con el siguiente), a un propósito o repartido a mano; lo que no cabe en las metas
+queda como ingreso del mes (`al_mes`). Antes de guardar ve el efecto: la ruta con `vista_previa` corre el
 planificador dos veces (antes y después de sumar) y devuelve la fecha estimada y lo que
 pide cada propósito este período. En Análisis, la torta "origen" separa el ahorro del
 plan, lo que ya se tenía (monto inicial) y cada tipo de plata extra.
@@ -352,7 +399,10 @@ Cada etapa termina con algo que funciona y se puede probar.
 10. **Diseño y publicación**: estilos, y guía para publicar en PythonAnywhere (backend,
     SQLite persistente) y Streamlit Community Cloud (frontend). Ver `docs/publicar.md`.
 
-**Estado**: etapas 1 a 9 terminadas y probadas. La 10 tiene el código listo; falta
+11. **Cuadre del mes** (después de un panel de 5 usuarios): ingresos, gastos fijos con
+    frecuencia, capacidad calculada y "te quedan" en Inicio.
+
+**Estado**: etapas 1 a 9 y 11 terminadas y probadas. La 10 tiene el código listo; falta
 solo crear las cuentas y subirlo (pasos manuales en `docs/publicar.md`).
 
 ---

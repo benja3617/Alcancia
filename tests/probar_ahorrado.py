@@ -90,7 +90,9 @@ def preparar():
                                200, f"login {nombre}")["token"]
     esp = cliente.get("/api/espacios", headers=h("Ana")).get_json()[0]["id"]
     estado["esp"] = esp
-    cliente.patch("/api/yo", headers=h("Ana"), json={"capacidad": 150000, "frecuencia": "mensual"})
+    # Sin gastos fijos y con el 100% a metas, la capacidad es el sueldo
+    cliente.patch("/api/yo", headers=h("Ana"), json={"sueldo": 150000, "porcentaje_ahorro": 100,
+                                                     "frecuencia": "mensual"})
 
     viaje = datos(cliente.post(f"/api/espacios/{esp}/objetivos", headers=h("Ana"), json={
         "tipo": "ahorro", "nombre": "Viaje", "monto_meta": 600000,
@@ -125,7 +127,7 @@ def plan_de_calendario():
     # El monto inicial es dinero que ya se tenía: no cuenta como "aportado este mes"
     # (lo prueba Bruno en su propio espacio, para no mezclarlo con los propósitos de Ana)
     otro = cliente.get("/api/espacios", headers=h("Bruno")).get_json()[0]["id"]
-    cliente.patch("/api/yo", headers=h("Bruno"), json={"capacidad": 50000})
+    cliente.patch("/api/yo", headers=h("Bruno"), json={"sueldo": 50000, "porcentaje_ahorro": 100})
     cliente.post(f"/api/espacios/{otro}/objetivos", headers=h("Bruno"), json={
         "tipo": "ahorro", "nombre": "Con inicial", "monto_meta": 300000, "monto_inicial": 100000,
         "fecha_limite": (hoy() + timedelta(days=150)).isoformat()})
